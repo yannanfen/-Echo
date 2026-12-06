@@ -1,0 +1,5 @@
+echo:
+  job:
+    worker-count: 2
+  model:
+    daily-budget-cny: 20.0

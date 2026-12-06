@@ -1,0 +1,56 @@
+server:
+  port: 8080
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+spring:
+  application:
+    name: echo
+  profiles:
+    active: dev
+  datasource:
+    url: jdbc:sqlite:data/echo.db
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 4
+      connection-init-sql: PRAGMA busy_timeout=5000
+  sql:
+    init:
+      mode: always
+      continue-on-error: false
+      schema-locations: classpath:db/${echo.db.flavor:sqlite}/schema.sql
+  jackson:
+    default-property-inclusion: non_null
+  servlet:
+    multipart:
+      max-file-size: 2GB
+      max-request-size: 2GB
+
+echo:
+  db:
+    flavor: sqlite
+  storage:
+    root: ./data/blobs
+  upload:
+    chunk-size: 5242880
+    max-size: 2147483648
+  job:
+    lease-ms: 60000
+    heartbeat-ms: 15000
+    poll-ms: 1000
+    worker-count: 2
+  archive:
+    root: ./data/archive
+  model:
+    daily-budget-cny: 5.0
+
+logging:
+  level:
+    com.echo: INFO
+    org.flywaydb: INFO
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%X{traceId:-}] %logger{24} - %msg%n"
+  file:
+    name: logs/echo.log
