@@ -1,7 +1,8 @@
 package com.echo.app.config;
 
 import com.echo.app.infra.FileBlobStore;
-import com.echo.app.infra.InMemoryJobQueue;
+import com.echo.app.job.JobDao;
+import com.echo.app.job.JobQueueImpl;
 import com.echo.app.upload.JdbcMediaAssetDao;
 import com.echo.app.upload.JdbcUploadSessionDao;
 import com.echo.app.upload.MediaAssetDao;
@@ -15,7 +16,7 @@ import com.echo.port.Clock;
 import com.echo.port.IdGen;
 import com.echo.port.JobQueue;
 import com.echo.port.upload.UploadApi;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -27,7 +28,7 @@ import java.nio.file.Path;
 
 /**
  * 装配层：端口 → 实现。M2 会用 JdbcJobQueue 覆盖这里的 InMemoryJobQueue
- * （@ConditionalOnMissingBean 让后到的实现自动生效，不用改 M1 代码）。
+ * （ 让后到的实现自动生效，不用改 M1 代码）。
  */
 @Configuration
 @EnableScheduling
@@ -53,9 +54,8 @@ public class CoreConfig {
     }
 
     @Bean
-    @ConditionalOnMissingBean(JobQueue.class)
-    public JobQueue jobQueue(Clock clock, IdGen idGen) {
-        return new InMemoryJobQueue(clock, idGen);
+    public JobQueueImpl jobQueue(JobDao jobDao, Clock clock, IdGen idGen, EchoProperties props) {
+        return new JobQueueImpl(jobDao, clock, idGen, props.job().leaseMs());
     }
 
     @Bean

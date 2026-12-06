@@ -60,3 +60,28 @@
     堆使用 **44MB / 300MB**，吞吐 145.8MB/s。
 - **PowerShell 5.1 坑**：脚本里有中文就必须存成 **UTF-8 with BOM**，否则按 GBK 解析报
   `Missing closing '}'`；仓库内 `.ps1` 已统一加 BOM。
+
+## M2 任务队列（2026-12-06）
+
+- **为什么自己写队列**：单机、要能"杀进程后自己续跑"，Kafka/Redis 在这个规模是负资产；
+  `job` 表 + `FOR UPDATE SKIP LOCKED`（MySQL）/ CAS UPDATE（SQLite）就能满足，也方便演示。
+- **实现**：`JdbcJobDao`（方言由 `DatabaseMetaData` 探测）、`JobQueueImpl`（幂等入队、退避、死信）、
+  `JobReclaimer`（`@Scheduled` 30s 回收租约）、`WorkerLoop`（N 线程 + 单线程心跳 + 假死自愈）。
+- **两个语义决定**：
+  - `heartbeat_at` 存的是"租约到期时刻"（now + leaseMs），不是"上次心跳时刻"。这样 `stillOwner`
+    和 `Job.lockedUntilMs` 直接可用，回收条件统一成 `heartbeat_at < now`。
+  - SQLite 下没有 `BEGIN IMMEDIATE`（Hikari 默认事务是 DEFERRED，升级写锁时可能 SQLITE_BUSY），
+    改成"先 SELECT 候选，再 `UPDATE ... WHERE id=? AND status='PENDING'` 抢锁"，命中才算领到。
+    与设计文档的差异记在这里：效果等价，且不需要改事务模式。
+- **MySQL 双库验证**：用 `localmind` 仓库的便携栈起 3307（不碰系统 3306），root 建 `echo_it` 库并授权。
+  `JobDaoMySqlIT` 3 例通过（SKIP LOCKED 50 任务零重复、退避 10s→20s 与死信、租约过期回收）。
+  默认不进 `mvn test`（类名以 IT 结尾），跑法写在类注释里。
+- **验证**：
+  - `mvn test` echo-app 38 例全绿（新增 `SqlitePathConfigTest` 2 例）。
+  - `JobQueueConcurrencyTest`：8 线程 × 1000 任务，每个任务恰好执行一次，11.8s。
+  - 打包后 `java -jar` 起服务，`GET /api/jobs/stats` 返回全 0 计数、`/api/jobs/dead`、`/api/jobs` 均 200。
+- **踩坑**：
+  - MySQL 是持久库，用例间必须清表，否则 `FakeIdGen` 的 `id-1` 撞主键。
+  - 上一轮 2GB 压测留下的 JVM 还占着 jar，`repackage` 报 "Unable to rename ... .jar.original"——先杀进程再打包。
+  - 默认 `data/echo.db` 的相对目录不存在时 SQLite 直接拒绝打开；加 `SqlitePathConfig`，
+    并在 `JobConfig.jobDao()` 里显式 `ensureFromUrl`（`@PostConstruct` 晚于 DAO 工厂，光有组件不够）。
