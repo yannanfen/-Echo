@@ -1,2 +1,3 @@
-onlyBuiltDependencies:
-  - esbuild
+# pnpm 12：只允许 esbuild 跑安装脚本（其余依赖一律不执行 postinstall）
+allowBuilds:
+  esbuild: true

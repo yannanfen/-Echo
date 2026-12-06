@@ -22,3 +22,14 @@
 |---|---|---|---|---|
 | D-001 | T0.1 | Spring Boot 版本取 **3.5.0** | 与详细设计一致；若中央仓库拉取失败降级到 3.3.5 | 只改 parent 版本号 |
 | D-002 | T0.1 | 模块顺序 port → common → testkit → app → web | port 无依赖，common/testkit 只依赖 port，app 依赖前三者，web 最外层 | 循环依赖会被 Maven 拒绝，顺序错了直接失败 |
+
+## 2026-12-06 决策补充
+
+- **D-003 补一张 `archive_record` 表**：方案与详细设计的表归属清单里没有它，但 M5 需要"会议 → 归档路径"的映射，
+  且 R1 规定只有 M5 能写自己的表，所以新增 `archive_record`（id, meeting_id, path, layout, created_at），归属 M5。
+- **D-004 建表用 `spring.sql.init` 而不是 Flyway**：Flyway 11 的 `flyway-database-sqlite` 在阿里云镜像不可得，
+  改为 `db/sqlite/schema.sql`（全部 `IF NOT EXISTS`，可重复执行），启动时自动跑；切 MySQL 时新增 `db/mysql/schema.sql`。
+- **D-005 前端构建用 pnpm 12 的 `allowBuilds` 白名单**：`echo-web-ui/pnpm-workspace.yaml` 只放行 esbuild 的安装脚本，
+  避免 `ERR_PNPM_IGNORED_BUILDS`，同时不给其他依赖执行 postinstall 的权限。
+- **M0 完成（T0.1–T0.13）**：`mvn test` 14 个用例全绿；`java -jar` 起服务后 `GET /api/ping` 返回 `{code:0,data:"pong"}`；
+  冒烟库 `data/smoke.db` 已建 20 张表。
