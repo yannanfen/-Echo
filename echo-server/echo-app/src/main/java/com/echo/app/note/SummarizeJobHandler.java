@@ -1,20 +1,24 @@
 package com.echo.app.note;
 
 import com.echo.app.job.JobHandler;
+import com.echo.app.search.IndexJobHandler;
+import com.echo.port.JobQueue;
 import com.echo.port.model.Job;
 import com.echo.port.model.JobType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-/** SUMMARIZE 任务：转写完成后由 M3 投递，产出笔记与切片。 */
+/** SUMMARIZE 任务：转写完成后由 M3 投递，产出笔记与切片，然后顺手排一个建索引任务。 */
 public class SummarizeJobHandler implements JobHandler {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final NoteGenerator generator;
+    private final JobQueue queue;
 
-    public SummarizeJobHandler(NoteGenerator generator) {
+    public SummarizeJobHandler(NoteGenerator generator, JobQueue queue) {
         this.generator = generator;
+        this.queue = queue;
     }
 
     @Override
@@ -24,7 +28,10 @@ public class SummarizeJobHandler implements JobHandler {
 
     @Override
     public void handle(Job job) {
-        generator.generate(meetingIdOf(job.payload()));
+        String meetingId = meetingIdOf(job.payload());
+        generator.generate(meetingId);
+        // 笔记写完才建索引；幂等键让重复投递不会重复建
+        IndexJobHandler.enqueue(queue, meetingId);
     }
 
     static String meetingIdOf(String payload) {

@@ -222,3 +222,13 @@ CREATE TABLE IF NOT EXISTS cost_daily (
     calls INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, kind)
 );
+
+-- M6 检索：自建倒排表。没有用 FTS5 的原因：unicode61 不切中文，
+-- 想切词就得带 jieba 依赖；自建 postings 表在 SQLite/MySQL 上行为一致，可测。
+CREATE TABLE IF NOT EXISTS search_token (
+    token    TEXT NOT NULL,
+    chunk_id TEXT NOT NULL,
+    tf       INTEGER NOT NULL,
+    PRIMARY KEY (token, chunk_id)
+);
+CREATE INDEX IF NOT EXISTS idx_search_token_chunk ON search_token (chunk_id);

@@ -138,3 +138,51 @@
 - `StandardWatchEventKinds.ENTRY_CLOSE_WRITE` 在 JDK 里不存在（那是 netty/JNA 的说法），编译期就报错，只能监听 CREATE + MODIFY。
 - 归档目录默认 `data/archive`，但 `FileNamer.renderDir` 里我自己写的兜底是 `未归档/{yyyy-MM}`，而 seed 的默认规则是 `回声笔记/{yyyy-MM}`——两处文案不一致，seed 生效时以 seed 为准，兜底只在规则表被清空时出现。
 - `two/tasks/*.md` 在仓库外，DSH 的 pwsh 写入被拒（Access denied），只能用 `edit` 工具改；仓库内文件 pwsh 可以写。
+## M6 检索（T6.1–T6.14）
+
+**做了什么**：note_chunk → search_doc → 倒排 search_token 的索引任务；查询归一化（时间词 → 时间窗）；
+关键词 tf-idf 召回 + 哈希向量余弦 + RRF 融合 + 重排（同会议降权、包含原文加权、时间窗加权）；
+问答接口强制 `[n]` 引用，模型不可用时只返回片段列表。
+
+**关键取舍**
+- **不用 FTS5 与 sqlite-vec**：FTS5 的 unicode61 不切中文，要切就得引 jieba 依赖（离线仓库没有）；
+  sqlite-vec 是原生扩展，Windows 上要额外编译。改成自建 `search_token` 倒排表：SQLite/MySQL 同一套 SQL，
+  可以纯单测验证，代价是丢掉了 FTS 的 BM25 排序——所以自己用 `tf*idf` 打分（idf 走 `COUNT(*)` 精确计数）。
+- **汉字二元组**：不引入分词库也有基本效果（"报销流程" → 报销/销流/流程），英文数字按词切。
+  分词效果好于字级、差于 jieba，后续接 jieba 只需换 `Tokenizer` 一个类。
+- **RRF k=60**：片段分数来自两个不同量纲，排名倒数融合不需要归一化；60 是文献常用值，不是拍脑袋。
+- **向量只对关键词候选算**（`VECTOR_LIMIT=200`）：10 万级单机全量余弦不现实，先关键词粗召回再语义精排。
+
+**评测（`echo/docs/eval/report.md`，可复跑）**：50 场 × 12 切片、50 条查询 →
+纯关键词 Top-5 **96%** / MRR 0.960；混合同为 96%（**没有真实 embedding 模型，哈希向量是噪声**，
+所以验收标准是"混合不显著低于关键词"而不是"更高"）；10 万切片 169 万倒排项，P95 **213ms**（目标 <300ms）。
+
+**踩过的坑**
+- 评测脚本第一版把 10 万条灌库包在 Spring 事务里 → 卡在 1MB 左右的 WAL 上不动；改裸 JDBC 单连接 + batch，7.5s 灌完。
+- 倒排插入没去重 → `SQLITE_CONSTRAINT_PRIMARYKEY (token, chunk_id)`；先聚成 `Map<token,tf>` 再插。
+- `postings(tokens, 200_000)` 一次拉 20 万行导致 P95 1s+；改 `POSTINGS_LIMIT=5000` + 精确 df。
+- `QueryNormalizer` 的 `上周` 先于 `上周三` 匹配，把"上周三"吃成"上周"+"三"；正则顺序要长的在前。
+- 旧评测报告读出来是乱码：文件是 UTF-8，PowerShell 默认按 GBK 读；读取一律显式 `[System.Text.Encoding]::UTF8`。
+
+## M7 模型路由（T7.1–T7.11）
+
+**做了什么**：`provider_config` 表 + `ProviderRegistry` 内存缓存（改配置 = 改表 + reload）；
+`ModelRouter` 作为唯一 `LlmPort` 实现，按 隐私 → 预算 → 熔断 → 成本 → 优先级 选提供方；
+每次调用发 `ModelCallEvent`（M8 落库）；`LocalModelProbe` 每 30s 探一次本地提供方；
+`SettingsController` + `SettingsView.vue` 支持看顺序、改配置、单点测试、重置熔断。
+
+**关键取舍**
+- **隐私等级不建表，由 `baseUrl` 主机推导**：localhost/127.0.0.1/::1 视为 LOCAL，否则 CLOUD。
+  理由是"数据出不出机器"由地址决定，避免"标了本地但地址是公网"的自相矛盾。
+- **连续失败而不是失败率**：单机单用户请求稀疏，失败率永远到不了阈值。
+- **重试只对 `LLM_UNAVAILABLE`/`LLM_TIMEOUT`**，且同提供方最多 1 次（150–300ms 抖动）：
+  重试是给瞬时故障的，配置错误重试只会更慢。
+- **预算用"预估 + 记账"**：调用前看当天已花费，超了就只剩本地；调用后按 token 记账。
+  日预算配 0 表示"完全禁止云端"（演示隐私模式用）。
+
+**验证**：`ModelRouterTest` 6 例（云端挂→本地、超时重试、熔断开闸、预算耗尽、零预算报 BUDGET_EXCEEDED、成功记账）+
+`CircuitBreakerTest` 4 例；`mvn -B -o test` echo-app **144 例**、echo-web 1 例全绿。
+真机验证：`GET /api/settings/models` 返回 provider 列表、调用顺序、预算；`POST /api/settings/models/deepseek/test`
+在本机未配 Key 时返回 503 + 3005「没有配置模型 API Key」，是预期行为。
+
+**没验证的**：物理断网 → 回落本地（本机没有本地模型可回）；接 Ollama 后应补一次演练。

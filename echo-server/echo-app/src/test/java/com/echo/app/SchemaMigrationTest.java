@@ -23,7 +23,7 @@ class SchemaMigrationTest {
             "media_asset", "upload_session", "job", "dead_letter", "meeting",
             "transcript_segment", "speaker", "summary", "action_item", "note_chunk",
             "archive_rule", "tag", "meeting_tag", "archive_record", "recycle_bin",
-            "search_doc", "embedding", "provider_config", "audit_log", "cost_daily");
+            "search_doc", "search_token", "embedding", "provider_config", "audit_log", "cost_daily");
 
     @Test
     void appliesSchemaTwice(@TempDir Path dir) throws Exception {
