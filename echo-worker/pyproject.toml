@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "echo-worker"
+version = "0.1.0"
+description = "回声 Echo - 本地模型 Worker（ASR / 说话人分离 / Embedding）"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# 真实模型依赖（默认不装，测试用 Fake）
+asr = ["faster-whisper>=1.0", "uvicorn>=0.30", "fastapi>=0.110"]
+diarize = ["pyannote.audio>=3.1"]
+embed = ["sentence-transformers>=3.0"]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+include = ["echo_worker*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

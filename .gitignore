@@ -1,0 +1,52 @@
+# ---- Java / Maven ----
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+.mvn/timing.properties
+
+# ---- 本地数据（回声是本地优先，数据不进仓库）----
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+recordings/
+uploads/
+archives/
+recycle/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+.uv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# ---- 前端 ----
+node_modules/
+echo-web-ui/dist/
+.vite/
+
+# ---- 密钥与个人配置 ----
+.env
+.env.local
+*.local.yml
+application-local.yml
+secrets/
+
+# ---- IDE / OS ----
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# ---- 运行产物 ----
+logs/
+*.log
+blobs/
+tmp/
