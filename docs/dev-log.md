@@ -228,3 +228,45 @@
 
 **验收状态**：`mvn -B -o test` echo-app 156 例（2 跳过：MySQL IT 未连库、评测报告需 -Decho.eval） + echo-web 1 例全绿；
 前端 `vue-tsc --noEmit` 0 错；七页截图均为真实数据（未配 LLM Key，笔记与问答走降级链，界面有明确提示）。
+
+
+## 2026-12-06 GPU 加速、接缝去重与繁转简（响应"太慢、别用 CPU"）
+
+**结论先行**：1 小时音频从 **44 分钟（CPU int8）** 降到 **110 秒（RTX 4060 / float16），端到端含上传 142 秒**，约 26× 实时，8 分钟目标从"未达标"变成达标。
+
+### 为什么之前一直在用 CPU
+
+不是机器没显卡（实际是 RTX 4060 Laptop 8GB），而是没去探测：`faster_whisper` 的默认就是 `cpu/int8`，而我一开始把 `ECHO_ASR_DEVICE` 写死成 cpu。三件事要一起满足才能真正用上 GPU：
+
+1. `ctranslate2` 的 wheel 能看到 GPU（`get_cuda_device_count() == 1`）；
+2. 进程里能加载 `cublas64_12.dll` + `cudnn64_9.dll`——ctranslate2 不带这两个库；
+3. 模型用 `float16` 而不是 `int8`，否则 GPU 上跑的是"CPU 优化过的量化"版本，快不了多少。
+
+### 做法：不问用户要环境，自己找 DLL
+
+新增 `echo-worker/echo_worker/asr/cuda_bootstrap.py`：按 `ECHO_CUDA_LIB_DIR` → venv 里的 `nvidia-*` 包 → 各环境的 `site-packages/torch/lib` 顺序找，找到就 `os.add_dll_directory` + 前置 `PATH`。本机这两个 DLL 恰好在 `S:\MSST\...\workenv\Lib\site-packages\torch\lib`（PyTorch 自带一整套 CUDA 运行库），所以**不用装 CUDA Toolkit、不用下 700MB 的 nvidia-cudnn 轮子**。
+
+**踩的坑**：第一版只在"文件缺失"时才调用 `ensure_cuda_dlls()`，导致"文件在但没注册进进程"，到加载模型时才抛 `Library cublas64_12.dll is not found or cannot be loaded`，于是被误判为"没有 GPU"、静默降级 CPU。改成只要 `get_cuda_device_count() > 0` 就先注册。设备判定本身也做成三级：显式指定 → 自动探测 → 失败降级，降级时打印原因，不再是哑的。
+
+### 顺带修掉的三件事
+
+1. **VAD 默认开**（`vad_filter=True`、`min_silence_duration_ms=300`）：先裁静音再跑，既提速又减少"静音段编词"的幻觉；`condition_on_previous_text=False` 避免重复上文的循环。
+2. **接缝去重换成词级时间**：worker 现在返回 `words[{startMs,endMs,text}]`；Java 侧 `TranscribeJobHandler.dropRepeatedHead()` 判断"第一个结束时间晚于上一段结束的词"才是新内容，它之前的整段丢掉。之前只比文本（最长公共前后缀），遇到"改了标点/换了错字"的重复就砍不掉。新增 `SeamDedupTest` 3 例。
+3. **繁转简**：whisper small 的中文会随机漂到繁体（同一句里半简半繁），用 `opencc` 的 t2s 在 worker 里统一转简体（`ECHO_ASR_T2S=0` 可关；没装 opencc 就跳过，不影响主流程）。
+
+### 实测（同一台机器）
+
+| 音频 | CPU int8 | GPU float16 |
+|---|---|---|
+| 17.3s | 约 48s（含模型加载） | 冷启 23.7s / 热 0.8s（22.8×） |
+| 86.4s | 约 2 分钟 | 2.0s（42.2×） |
+| 103.7s | 约 3 分钟 | 2.4s（43.1×） |
+| 61 分钟（81 段） | 44 分钟 | **110 秒** |
+
+冷启动含模型转换 + DLL 装载约 22s，因此加了 `ECHO_ASR_WARMUP=1`：worker 启动时后台线程先加载模型，第一场会议不用等；`/health` 现在会返回 `device:{device,computeType,reason,loadSec}`，一眼能看出跑在 CPU 还是 GPU。
+
+### 另一处 bug：冒烟脚本"假超时"
+
+`scripts/smoke/m3_transcribe.ps1` 只等 `TRANSCRIBED`，而转写结束后 `SUMMARIZE` 会把状态推进到 `DONE`，于是脚本一直轮询到超时（1 小时用例因此上报 1543 秒，而任务实际 110 秒就完了）。改成 `TRANSCRIBED`/`DONE` 都算成功。
+
+**验收**：`mvn -B -o test` echo-app 159 例（新增 3 例）全绿；1 小时音频端到端 141.9 秒、81 段、状态 DONE；`/health` 返回 `cuda/float16`；简体输出无繁体残留。

@@ -88,6 +88,9 @@ if (-not $SkipWorker) {
         $env:HF_ENDPOINT = if ($env:ECHO_HF_ENDPOINT) { $env:ECHO_HF_ENDPOINT } else { 'https://hf-mirror.com' }
         $env:PYTHONPATH = Join-Path $root 'echo-worker'
         $env:ECHO_ASR_FFMPEG = $ffmpeg
+        # 启动就预热模型：有 GPU 时冷启动要 20 秒左右，预热完第一场会议不用等。
+        # 设备默认 auto（能加载 CUDA 库就用 GPU，否则 CPU），要强制就设 ECHO_ASR_DEVICE。
+        $env:ECHO_ASR_WARMUP = '1'
         $p = Start-Process $venvPython -ArgumentList '-m', 'echo_worker' `
             -WorkingDirectory (Join-Path $root 'echo-worker') -PassThru -WindowStyle Hidden `
             -RedirectStandardOutput (Join-Path $logDir 'worker.log') `

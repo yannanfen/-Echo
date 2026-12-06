@@ -13,6 +13,7 @@ import com.echo.port.Clock;
 import com.echo.port.IdGen;
 import com.echo.port.JobQueue;
 import com.echo.port.model.AsrText;
+import com.echo.port.model.AsrWord;
 import com.echo.port.model.MediaAsset;
 import com.echo.port.model.Meeting;
 import com.echo.port.model.Segment;
@@ -135,6 +136,8 @@ public class TranscribeJobHandler implements JobHandler {
                     texts = List.of(new AsrText(0, span.endMs() - span.startMs(), PLACEHOLDER));
                 }
                 String text = joinLocal(texts);
+                long prevEndMs = i > 0 ? spans.get(i - 1).endMs() : 0L;
+                text = dropRepeatedHead(prevText, prevEndMs, span.startMs(), texts, text);
                 text = trimSeamOverlap(prevText, text);
                 String speaker = SpeakerAssigner.assign(span.startMs(), span.endMs(), turns);
                 Segment segment = new Segment(idGen.nextId(), meeting.id(), i, span.startMs(),
@@ -195,6 +198,45 @@ public class TranscribeJobHandler implements JobHandler {
             sb.append(t.text().strip());
         }
         return sb.toString();
+    }
+
+    /**
+     * 用词级时间戳砍掉接缝处重复的开头。
+     *
+     * 相邻切片有 400ms 重叠，重叠区里的音频会被识别两遍，第二段开头就会把上一段结尾的话
+     * 再说一次。只比较文本（trimSeamOverlap）砍不掉"换了标点/改了错字"的重复，所以这里
+     * 用绝对时间判断：第一个"结束时间晚于上一段结束时间"的词，才是本段真正的新内容，
+     * 它之前的部分整段丢掉。
+     *
+     * @param prevText   上一段最终文本（可能为 null，第一段）
+     * @param prevEndMs  上一段在整场音频里的结束毫秒
+     * @param startMs    本段在整场音频里的开始毫秒
+     */
+    static String dropRepeatedHead(String prevText, long prevEndMs, long startMs,
+                                           List<AsrText> texts, String text) {
+        if (prevText == null || prevText.isBlank() || prevEndMs <= 0) {
+            return text;
+        }
+        String firstNew = null;
+        for (AsrText t : texts) {
+            for (AsrWord w : t.words()) {
+                if (startMs + w.endMs() > prevEndMs) {
+                    firstNew = w.text();
+                    break;
+                }
+            }
+            if (firstNew != null) {
+                break;
+            }
+        }
+        if (firstNew == null) {
+            return text;
+        }
+        int idx = text.indexOf(firstNew);
+        if (idx <= 0) {
+            return text;
+        }
+        return text.substring(idx).strip();
     }
 
     /** 相邻段有 400ms 重叠，识别结果会把同一句话带进来两次，这里把接缝处重复的字砍掉。 */

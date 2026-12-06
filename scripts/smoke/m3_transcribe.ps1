@@ -53,7 +53,8 @@ while ((Get-Date) -lt $deadline) {
     if ($candidate) {
         $meeting = $candidate
         Write-Host "meeting: $($meeting.meeting.id) status=$($meeting.meeting.status) segments=$($meeting.segmentCount)"
-        if ($meeting.meeting.status -eq 'TRANSCRIBED' -and $meeting.segmentCount -gt 0) { break }
+        # 转写完是 TRANSCRIBED；笔记任务跑完会变成 DONE，两个都算成功
+        if ($meeting.meeting.status -in @('TRANSCRIBED','DONE') -and $meeting.segmentCount -gt 0) { break }
         if ($meeting.meeting.status -eq 'FAILED') { throw '转写失败，查 logs/echo.log' }
     }
 }

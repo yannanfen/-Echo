@@ -22,7 +22,7 @@ powershell -ExecutionPolicy Bypass -File scripts\dev-up.ps1
 
 **没有配 LLM Key 也能跑**：转写照常，笔记会明确降级成"原文摘录"并在界面上黄条提示；配了 `DEEPSEEK_API_KEY` 环境变量（或改 `provider_config` 表）之后重新生成即可覆盖。
 
-**没有 GPU**：默认 CPU + `int8` + `small` 模型，够用但慢（见下方数字）；有 GPU 时设 `ECHO_ASR_DEVICE=cuda`、`ECHO_ASR_MODEL=medium`。
+**CPU / GPU 自适应**：默认 `ECHO_ASR_DEVICE=auto`——能加载 CUDA 库就用 GPU（float16），否则回落 CPU（int8），加载或推理失败也会自动降级，不会启动不了。`echo_worker/asr/cuda_bootstrap.py` 会去已有的 torch / nvidia-* 目录里找 `cublas64_12.dll`、`cudnn64_9.dll` 并注册给当前进程；也可以显式设 `ECHO_CUDA_LIB_DIR`。
 
 ## 它解决什么
 
@@ -49,7 +49,7 @@ Vue 3 前端 ──HTTP/SSE──> Spring Boot（M1 上传 / M2 任务 / M3 转�
 |---|---|---|---|
 | 检索 Top-5 命中率 | ≥ 85% | **96%**（50 查询 / 600 切片，MRR 0.960） | `scripts\bench\search-eval.ps1` |
 | 检索 P95 延迟 | ≤ 300ms | **213ms**（10 万切片、169 万倒排项） | 同上 |
-| 1 小时音频出段落 | ≤ 8 min | **44 min**（CPU int8 small；8 分钟是 GPU 口径） | `scripts\bench\` + 冒烟脚本 |
+| 1 小时音频出段落 | ≤ 8 min | **110 秒**（RTX 4060 / float16 / small，81 段；CPU int8 同一文件 44 分钟，约 24× 差距） | `scripts\smoke\m3_transcribe.ps1` |
 | 上传 2GB 内存占用 | 不 OOM | **44MB / 300MB 堆上限**，29 秒 | `scripts\bench\upload-big.ps1` |
 | 100 场批量归档 | 不卡 | **276ms** | `scripts\bench\archive-100.ps1` |
 | 审计写入 1 万条 | 不阻塞业务 | 入队 **8.24ms**，落库 5,074 条/秒，0 丢弃 | `scripts\bench\audit-stress.ps1` |

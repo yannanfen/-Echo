@@ -16,7 +16,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
 from echo_worker import __version__
-from echo_worker.asr.whisper_engine import transcribe
+from echo_worker.asr.whisper_engine import device_info, transcribe
 from echo_worker.diarize.turns import diarize
 
 app = FastAPI(title="echo-worker", version=__version__)
@@ -34,7 +34,14 @@ async def _save_body(request: Request) -> str:
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "version": __version__, "model": os.environ.get("ECHO_ASR_MODEL", "small")}
+    model = os.environ.get("ECHO_ASR_MODEL", "small")
+    return {
+        "status": "ok",
+        "version": __version__,
+        "model": model,
+        # device 只在模型真正加载过之后才有内容，用来确认到底用的 CPU 还是 GPU
+        "device": device_info(model),
+    }
 
 
 @app.post("/transcribe")

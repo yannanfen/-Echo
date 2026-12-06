@@ -4,6 +4,7 @@ import com.echo.common.BusinessException;
 import com.echo.common.ErrorCode;
 import com.echo.port.AsrPort;
 import com.echo.port.model.AsrText;
+import com.echo.port.model.AsrWord;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -79,12 +80,30 @@ public class HttpAsrPort implements AsrPort {
                 if (text.isEmpty()) {
                     continue;
                 }
-                out.add(new AsrText(s.path("startMs").asLong(0), s.path("endMs").asLong(0), text));
+                out.add(new AsrText(s.path("startMs").asLong(0), s.path("endMs").asLong(0), text,
+                        words(s)));
             }
             return out;
         } catch (IOException e) {
             throw new BusinessException(ErrorCode.ASR_FAILED, "转写结果无法解析：" + abbreviate(body));
         }
+    }
+
+    /** 词级时间戳：worker 开了 word_timestamps 才有，没有就返回空列表（老 worker 也能用）。 */
+    private static List<AsrWord> words(JsonNode segment) {
+        JsonNode array = segment.path("words");
+        if (!array.isArray() || array.isEmpty()) {
+            return List.of();
+        }
+        List<AsrWord> out = new ArrayList<>(array.size());
+        for (JsonNode w : array) {
+            String text = w.path("text").asText("").strip();
+            if (text.isEmpty()) {
+                continue;
+            }
+            out.add(new AsrWord(w.path("startMs").asLong(0), w.path("endMs").asLong(0), text));
+        }
+        return out;
     }
 
     private static String abbreviate(String text) {

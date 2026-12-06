@@ -4,3 +4,14 @@ faster-whisper==1.2.1
 fastapi==0.128.8
 uvicorn[standard]==0.39.0
 pytest==8.4.2
+
+# 繁转简：whisper 的中文输出会随机漂到繁体，用它统一成简体（纯 Python，无编译依赖）。
+# 不装也能跑，只是结果里可能夹着繁体字。
+opencc-python-reimplemented==0.1.7
+
+# GPU 加速说明：
+#   faster-whisper 依赖 ctranslate2，它的 wheel 不带 cuBLAS/cuDNN。
+#   Windows 上只要有任意一个装了 torch 的环境（或 pip 的 nvidia-* 包），
+#   echo_worker/asr/cuda_bootstrap.py 会自动把这些 DLL 目录注册给当前进程；
+#   也可以显式指定 ECHO_CUDA_LIB_DIR=<含 cublas64_12.dll / cudnn64_9.dll 的目录>。
+#   找不到时自动回落 CPU（int8），不会启动失败。
