@@ -1,4 +1,4 @@
-# 一键起三个进程：后端(8080)、前端(5173)、Worker。日志在 logs\，PID 在 .run\。
+﻿# 一键起三个进程：后端(8080)、前端(5173)、Worker。日志在 logs\，PID 在 .run\。
 # 用法：powershell -ExecutionPolicy Bypass -File scripts\dev-up.ps1 [-SkipFrontend] [-SkipWorker]
 param(
     [switch]$SkipBackend,

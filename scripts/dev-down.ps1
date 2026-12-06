@@ -1,4 +1,4 @@
-# 停掉 dev-up.ps1 拉起的进程。
+﻿# 停掉 dev-up.ps1 拉起的进程。
 $root = Split-Path -Parent $PSScriptRoot
 $runDir = Join-Path $root '.run'
 if (-not (Test-Path $runDir)) { Write-Host '没有运行中的进程'; exit 0 }
