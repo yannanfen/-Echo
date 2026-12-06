@@ -186,3 +186,26 @@
 在本机未配 Key 时返回 503 + 3005「没有配置模型 API Key」，是预期行为。
 
 **没验证的**：物理断网 → 回落本地（本机没有本地模型可回）；接 Ollama 后应补一次演练。
+## M8 审计（T8.1–T8.10）
+
+**做了什么**：`audit_log` 落库（provider/model/token/成本/延迟/ok/error/traceId）+ `AuditWriter` 异步写队列；
+`AuditAspect` 环绕所有 `JobHandler.handle`，按 `JOB.<type>` 记一条；`ModelRouter` 每次调用发事件，由
+`AuditSink` 记 `LLM`；`AuditController` 提供按日查询、按模型汇总、CSV 导出（UTF-8 BOM）；`AuditView.vue`
+是一页成本看板；`AuditCleaner` 每天 03:00 删 90 天前的记录。
+
+**关键取舍**
+- **异步 + 有界队列**：业务线程只做一次 `offer`，队列 10000、满了就丢弃并计数（`dropped`），
+  审计宁可丢也不能让转写卡住——面试里这条"审计是旁路，不能成为主链路的故障点"是可以展开讲的。
+- **错误文本脱敏**：先 Bearer 再 sk-（顺序反了会把 `Bearer sk-xxx` 变成 `Bearer sk-****` 后 Bearer 规则再匹配不上）；
+  api_key 只存环境变量名，库里存 `fp:长度` 指纹，日志里只留前 4 位。
+- **老库自愈**：`audit_log` 加了 `ok`/`error` 两列，老开发库缺列会让启动后第一个查询 500；
+  `AuditConfig.upgradeAuditLog` 启动时 `ALTER TABLE ADD COLUMN` 并吞掉"已存在"异常（没有 Flyway，见 D-004）。
+
+**验证**
+- `AuditModuleTest` 7 例 + `AuditStressReportTest`（10,000 条：入队 8.24ms、落库 1.97s、0 丢弃，
+  报告 `docs/eval/audit-bench.md`）。
+- 真机：一次上传→转写→笔记→索引后 `GET /api/audit` 能看到 `JOB.TRANSCRIBE`/`JOB.SUMMARIZE`/`LLM`/`JOB.INDEX` 四类行，
+  `/api/audit/summary` 给出 `calls=1, failures=1, byModel`，CSV 带 BOM 且表头为中文。
+- `mvn -B -o test` echo-app **155 例**、echo-web 1 例全绿。
+
+**没验证的**：真实 API Key 下的 token 记账（本机无 Key，`cost` 全 0）；90 天清理的定时触发（单测覆盖了 SQL）。

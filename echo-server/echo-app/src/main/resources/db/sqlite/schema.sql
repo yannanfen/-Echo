@@ -209,6 +209,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
     out_tokens INTEGER NOT NULL DEFAULT 0,
     cost       REAL NOT NULL DEFAULT 0,
     latency_ms INTEGER NOT NULL DEFAULT 0,
+    ok         INTEGER NOT NULL DEFAULT 1,
+    error      TEXT,
     trace_id   TEXT,
     created_at BIGINT NOT NULL
 );

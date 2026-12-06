@@ -30,6 +30,13 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-jdbc</artifactId>
     </dependency>
+    <!-- M8 审计用切面拦截 JobHandler。没有引 spring-boot-starter-aop：离线仓库里没有 3.5.0 的 starter，
+         直接引 aspectjweaver（Spring 的 @AspectJ 支持只需要它 + 已有的 spring-aop）。-->
+    <dependency>
+      <groupId>org.aspectj</groupId>
+      <artifactId>aspectjweaver</artifactId>
+      <version>1.9.25.1</version>
+    </dependency>
 
     <!-- JSON：任务负载、ASR 返回都用 Jackson；版本由 Spring Boot BOM 管 -->
     <dependency>
