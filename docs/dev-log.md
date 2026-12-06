@@ -33,3 +33,30 @@
   避免 `ERR_PNPM_IGNORED_BUILDS`，同时不给其他依赖执行 postinstall 的权限。
 - **M0 完成（T0.1–T0.13）**：`mvn test` 14 个用例全绿；`java -jar` 起服务后 `GET /api/ping` 返回 `{code:0,data:"pong"}`；
   冒烟库 `data/smoke.db` 已建 20 张表。
+
+## 2026-12-06 M1 上传模块（T1.1–T1.11）
+
+- **契约落地**：`UploadApi` 拆成 init / putChunk / complete / resume 四个动作，`InitResult.status` 用
+  `NEW | RESUMABLE | DEDUP` 三态表达「新建 / 续传 / 秒传」，前端据此决定走哪条分支。
+- **分片 PUT 用原始字节流**（`application/octet-stream`），不用 multipart：少一层解析、浏览器少一次拷贝，
+  2GB 文件的服务端内存只跟缓冲大小有关。
+- **临时目录布局**：`data/upload/<sessionId>/chunk/<index>.part`，先写 `.part.tmp` 再 `ATOMIC_MOVE`，
+  进程被杀只会留下「未完成」，不会留下「看似完整」的半截分片。
+- **并发丢位 bug（已修）**：位图是读-改-写，两片并发上传时后写会盖掉先写，导致 `complete` 报
+  `分片未收齐，缺: [2]`。修法是在 `UploadServiceImpl` 里按 sessionId 取锁把读改写串行化，
+  并补了回归用例 `concurrentChunkUploadsKeepEveryBit`。这是真实浏览器端到端跑出来的问题，
+  纯单测（串行上传）发现不了。
+- **cleanup 目录残留（已修）**：`discard` 原来只删 `<sessionId>/chunk`，留下空壳父目录；
+  改成整目录递归删除，单测 `assertThat(uploadRoot.resolve(id)).doesNotExist()` 守住。
+- **M2 未就位时的过渡**：`InMemoryJobQueue` 先顶上 `JobQueue` 端口，`@ConditionalOnMissingBean` 让 M2 的
+  `JdbcJobQueue` 后到即替换，M1 代码不用改。
+- **上传页**：拖拽/点选 → 客户端算 SHA-256（≤64MB，WebCrypto 不支持流式）→ init → 2 并发分片
+  → 3 次指数退避重试 → complete；`localStorage` 记住 sessionId，刷新后可续传。
+- **验证**：
+  - `mvn test` 22 例全绿（`UploadServiceImplTest` 8 例，不启 Spring 上下文）。
+  - HTTP 冒烟 `scripts/smoke/upload_smoke.py`（10MB：NEW → 2 片 → complete → 再 init 得 DEDUP）。
+  - 真实 Chrome 走 CDP 跑完上传页（`scripts/smoke/ui_drop.mjs`，12MB 拖拽 → 点按钮 → 成功提示）。
+  - 2GB 压测 `scripts/bench/upload-big.ps1`：`-Xmx300m` 下 upload 14.1s、complete 完成，`jcmd GC.heap_info`
+    堆使用 **44MB / 300MB**，吞吐 145.8MB/s。
+- **PowerShell 5.1 坑**：脚本里有中文就必须存成 **UTF-8 with BOM**，否则按 GBK 解析报
+  `Missing closing '}'`；仓库内 `.ps1` 已统一加 BOM。
