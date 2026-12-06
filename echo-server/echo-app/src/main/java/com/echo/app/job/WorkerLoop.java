@@ -49,6 +49,7 @@ public class WorkerLoop {
         this.heartbeatIntervalMs = heartbeatIntervalMs;
     }
 
+    @jakarta.annotation.PostConstruct
     public void start() {
         if (!running.compareAndSet(false, true)) {
             return;
@@ -67,6 +68,12 @@ public class WorkerLoop {
             t.start();
         }
         log.info("WorkerLoop 启动：workerId={} threads={}", workerId, threads);
+    }
+
+    /** 容器关停时调用：默认等 10 秒。 */
+    @jakarta.annotation.PreDestroy
+    public void shutdown() {
+        stop(10_000);
     }
 
     /** 停机：不再取新任务，等手上的任务跑完（最多 awaitMs）。 */

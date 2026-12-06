@@ -10,7 +10,8 @@ public record EchoProperties(
         Upload upload,
         Job job,
         Archive archive,
-        Model model) {
+        Model model,
+        Asr asr) {
 
     public record Db(String flavor) {
     }
@@ -28,5 +29,18 @@ public record EchoProperties(
     }
 
     public record Model(double dailyBudgetCny) {
+    }
+
+    /** 转写相关：ffmpeg 路径、Python worker 地址与切段参数。 */
+    public record Asr(
+            String ffmpeg,
+            String ffprobe,
+            String workerUrl,
+            long requestTimeoutMs,
+            long segmentTargetMs,
+            long segmentMinMs,
+            long segmentMaxMs,
+            long overlapMs,
+            String model) {
     }
 }

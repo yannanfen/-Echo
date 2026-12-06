@@ -24,6 +24,10 @@ public enum ErrorCode {
     BUDGET_EXCEEDED(3004, "超出预算"),
     NO_PROVIDER(3005, "没有可用的模型提供方"),
 
+    MEDIA_UNREADABLE(1008, "音频无法解码或文件已损坏"),
+    ASR_FAILED(3006, "语音识别失败"),
+    DIARIZE_FAILED(3007, "说话人分离失败"),
+
     BLOB_WRITE_FAILED(4001, "文件写入失败"),
     BLOB_READ_FAILED(4002, "文件读取失败"),
     BLOB_NOT_FOUND(4003, "文件不存在"),

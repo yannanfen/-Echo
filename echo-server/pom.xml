@@ -30,6 +30,9 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <archunit.version>1.3.0</archunit.version>
+    <!-- Mockito 5 的 inline mock-maker 在被沙箱限制的 JVM 里无法 self-attach，测试用 -javaagent 预装 -->
+    <mockito.version>5.17.0</mockito.version>
+    <mockito.agent>${settings.localRepository}/org/mockito/mockito-core/${mockito.version}/mockito-core-${mockito.version}.jar</mockito.agent>
   </properties>
 
   <dependencyManagement>
@@ -69,7 +72,7 @@
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
           <configuration>
-            <argLine>-Dfile.encoding=UTF-8</argLine>
+            <argLine>-Dfile.encoding=UTF-8 -javaagent:${mockito.agent} -Xshare:off</argLine>
           </configuration>
         </plugin>
       </plugins>

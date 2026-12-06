@@ -31,6 +31,17 @@
       <artifactId>spring-boot-starter-jdbc</artifactId>
     </dependency>
 
+    <!-- JSON：任务负载、ASR 返回都用 Jackson；版本由 Spring Boot BOM 管 -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <!-- SseEmitter 在 spring-web 里（不是 webmvc）；进度推送需要它 -->
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-webmvc</artifactId>
+    </dependency>
+
     <!-- 数据库驱动 -->
     <dependency>
       <groupId>org.xerial</groupId>

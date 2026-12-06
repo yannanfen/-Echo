@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { request } from '../api/http'
 import {
   completeUpload,
   initUpload,
@@ -27,6 +28,12 @@ const paused = ref(false)
 const assetId = ref<string | null>(null)
 const errorText = ref('')
 const speedBps = ref(0)
+
+interface MeetingRow {
+  meeting: { id: string; title: string; status: string; createdAtMs: number }
+  segmentCount: number
+}
+const meetings = ref<MeetingRow[]>([])
 
 let startedAt = 0
 let startedBytes = 0
@@ -216,7 +223,16 @@ function reset() {
   errorText.value = ''
 }
 
+async function loadMeetings() {
+  try {
+    meetings.value = await request<MeetingRow[]>('/api/meetings?limit=10')
+  } catch {
+    meetings.value = []
+  }
+}
+
 onMounted(() => {
+  void loadMeetings()
   if (localStorage.getItem(STORAGE_KEY)) {
     void resumeLast()
   }
@@ -287,6 +303,26 @@ onBeforeUnmount(() => {
         description="转写任务已进入队列，稍后可在会议页查看结果。"
       />
     </el-card>
+
+    <el-card shadow="never" class="recent">
+      <template #header>
+        <div class="card-head">
+          <span>最近会议</span>
+          <el-button size="small" text @click="loadMeetings">刷新</el-button>
+        </div>
+      </template>
+      <el-empty v-if="!meetings.length" description="还没有会议，先上传一段录音" :image-size="80" />
+      <div v-for="row in meetings" :key="row.meeting.id" class="meeting-row">
+        <router-link :to="`/meetings/${row.meeting.id}`" class="meeting-title">
+          {{ row.meeting.title }}
+        </router-link>
+        <el-tag size="small" :type="row.meeting.status === 'TRANSCRIBED' || row.meeting.status === 'DONE' ? 'success' : 'warning'">
+          {{ row.meeting.status }}
+        </el-tag>
+        <span class="stat">{{ row.segmentCount }} 段</span>
+        <span class="stat">{{ new Date(row.meeting.createdAtMs).toLocaleString() }}</span>
+      </div>
+    </el-card>
   </section>
 </template>
 
@@ -310,4 +346,12 @@ onBeforeUnmount(() => {
 .toolbar { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 .stat { color: var(--el-text-color-secondary); font-size: 13px; }
 .alert { margin-top: 16px; }
+.recent { margin-top: 16px; }
+.meeting-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 4px; border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.meeting-row:last-child { border-bottom: none; }
+.meeting-title { flex: 1; color: var(--el-color-primary); text-decoration: none; }
+.meeting-title:hover { text-decoration: underline; }
 </style>

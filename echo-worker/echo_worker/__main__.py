@@ -1,26 +1,15 @@
-"""Worker 进程入口：M3 之前只打印心跳，证明能被 dev-up.ps1 拉起。"""
+"""Worker 进程入口：uvicorn 起 HTTP 服务，dev-up.ps1 拉起的就是它。"""
 
-import signal
+import os
 import sys
-import time
 
-from echo_worker import __version__
-
-_running = True
-
-
-def _stop(signum, frame):  # noqa: ARG001
-    global _running
-    _running = False
+import uvicorn
 
 
 def main() -> int:
-    signal.signal(signal.SIGINT, _stop)
-    signal.signal(signal.SIGTERM, _stop)
-    print(f"[echo-worker {__version__}] started, waiting for jobs...", flush=True)
-    while _running:
-        time.sleep(1)
-    print("[echo-worker] stopped", flush=True)
+    host = os.environ.get("ECHO_WORKER_HOST", "127.0.0.1")
+    port = int(os.environ.get("ECHO_WORKER_PORT", "8100"))
+    uvicorn.run("echo_worker.service:app", host=host, port=port, log_level="info")
     return 0
 
 

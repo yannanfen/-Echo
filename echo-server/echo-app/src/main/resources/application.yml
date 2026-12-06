@@ -45,6 +45,17 @@ echo:
     root: ./data/archive
   model:
     daily-budget-cny: 5.0
+  asr:
+    # ffmpeg 走 PATH 找不到时，用 echo.asr.ffmpeg 指到具体 exe（本机在 S:\MSST\...\ffmpeg.exe）
+    ffmpeg: S:/MSST/MSST_WebUI_1.7.0_v2_cu128/ffmpeg/bin/ffmpeg.exe
+    ffprobe: S:/MSST/MSST_WebUI_1.7.0_v2_cu128/ffmpeg/bin/ffprobe.exe
+    worker-url: http://127.0.0.1:8100
+    request-timeout-ms: 600000
+    segment-target-ms: 45000
+    segment-min-ms: 30000
+    segment-max-ms: 120000
+    overlap-ms: 400
+    model: small
 
 logging:
   level:

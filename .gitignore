@@ -51,3 +51,4 @@ logs/
 blobs/
 tmp/
 .run/
+scripts/smoke/.tmp-*
