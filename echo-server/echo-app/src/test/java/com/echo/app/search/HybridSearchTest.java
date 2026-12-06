@@ -59,7 +59,8 @@ class HybridSearchTest {
         List<SearchHit> hits = env.searcher.search("随便说点什么", from, to, 10);
 
         assertThat(hits).isNotEmpty();
-        assertThat(hits).allSatisfy(h -> assertThat(h.startMs()).isBetween(from, to));
+        // 返回给前端的是"音频内的相对偏移"，不能是绝对时间戳（否则界面会显示成 499041:59:54）
+        assertThat(hits).allSatisfy(h -> assertThat(h.startMs()).isBetween(0L, 3_600_000L));
     }
 
     @Test

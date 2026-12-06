@@ -70,7 +70,8 @@ function clock(ms: number): string {
 
 async function refresh() {
   try {
-    meeting.value = await request<Meeting>(`/api/meetings/${meetingId}`)
+    // 接口返回 { meeting, segmentCount }，这里只取会议本体
+    meeting.value = (await request<{ meeting: Meeting }>(`/api/meetings/${meetingId}`)).meeting
     segments.value = (await request<TranscriptView>(`/api/meetings/${meetingId}/transcript`)).segments
     error.value = ''
   } catch (e) {
@@ -154,7 +155,7 @@ async function copyText() {
         <el-tag :type="meeting.status === 'TRANSCRIBED' || meeting.status === 'DONE' ? 'success' : 'warning'">
           {{ meeting.status }}
         </el-tag>
-        <span>{{ meeting.segmentCount }} 段</span>
+        <span>{{ segments.length }} 段</span>
         <span>创建于 {{ new Date(meeting.createdAtMs).toLocaleString() }}</span>
         <el-button size="small" text @click="refresh">刷新</el-button>
         <el-button size="small" type="primary" plain @click="$router.push(`/notes/${meetingId}`)">笔记</el-button>

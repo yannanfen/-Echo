@@ -58,8 +58,10 @@ public class IndexJobHandler implements com.echo.app.job.JobHandler {
             String chunkId = meetingId + ":" + chunk.idx();
             long tsStart = meeting.startedAtMs() + chunk.startMs();
             long tsEnd = meeting.startedAtMs() + chunk.endMs();
-            searchDao.upsertDoc(new SearchDao.Doc(chunkId, meetingId, chunk.idx(), chunk.idx(),
-                    chunk.text(), tsStart, tsEnd));
+            // seg_start/seg_end 存"音频内相对毫秒"（前端拿它显示 0:00 / 0:45），
+            // ts_start/ts_end 存绝对时间戳（时间范围过滤用）。别把 idx 当时间传进来。
+            searchDao.upsertDoc(new SearchDao.Doc(chunkId, meetingId,
+                    (int) chunk.startMs(), (int) chunk.endMs(), chunk.text(), tsStart, tsEnd));
             Map<String, Integer> tf = new LinkedHashMap<>();
             for (String token : Tokenizer.tokenize(chunk.text())) {
                 tf.merge(token, 1, Integer::sum);
@@ -90,5 +92,15 @@ public class IndexJobHandler implements com.echo.app.job.JobHandler {
     public static void enqueue(JobQueue queue, String meetingId) {
         queue.enqueue(JobSpec.idempotent(JobType.INDEX,
                 "{\"meetingId\":\"" + meetingId + "\"}", "index:" + meetingId));
+    }
+
+    /**
+     * 手动重建索引用：幂等键带时间戳，保证"再点一次真的会再跑"。
+     * 幂等键是给"笔记生成完自动投递"防重的，手动触发必须绕过它——
+     * 否则第一次索引成功后，再点"重建索引"会因为键已存在而静默什么都不做。
+     */
+    public static void enqueueFresh(JobQueue queue, String meetingId) {
+        queue.enqueue(JobSpec.idempotent(JobType.INDEX,
+                "{\"meetingId\":\"" + meetingId + "\"}", "index:" + meetingId + ":" + System.currentTimeMillis()));
     }
 }

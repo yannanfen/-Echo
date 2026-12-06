@@ -29,6 +29,6 @@ public class SearchService {
 
     /** 手动重建索引（正常由 SUMMARIZE 任务自动投递）。 */
     public void indexMeeting(String meetingId) {
-        IndexJobHandler.enqueue(queue, meetingId);
+        IndexJobHandler.enqueueFresh(queue, meetingId);
     }
 }

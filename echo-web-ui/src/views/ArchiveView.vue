@@ -48,7 +48,9 @@ const groups = computed(() => {
   const map = new Map<string, ArchiveItem[]>()
   for (const item of items.value) {
     const dir = item.path.replace(/[\\/][^\\/]+$/, '')
-    const key = dir.replace(/.*[\\/]archives[\\/]?/, '') || dir
+    // 只显示归档根目录之后的相对层级，别把本机绝对路径糊到界面上
+    // （归档根默认是 data/archive，也兼容 data/archives 这种写法）
+    const key = dir.replace(/.*[\\/]archives?[\\/]?/i, '') || dir
     if (!map.has(key)) map.set(key, [])
     map.get(key)!.push(item)
   }

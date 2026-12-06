@@ -209,3 +209,22 @@
 - `mvn -B -o test` echo-app **155 例**、echo-web 1 例全绿。
 
 **没验证的**：真实 API Key 下的 token 记账（本机无 Key，`cost` 全 0）；90 天清理的定时触发（单测覆盖了 SQL）。
+## 2026-12-06 端到端联调（浏览器点一遍，修掉 4 个界面/数据 bug）
+
+真实 Chrome 走完 上传 → 会议详情 → 笔记 → 检索 → 归档 → 成本与审计 → 设置 七页（脚本 `scripts/smoke/ui_shots.mjs`，
+截图落 `.run/m8/shots`）。暴露并修复：
+
+1. **检索结果显示 `499041:59:54`**：`HitAssembler` 把绝对时间戳 `tsStartMs` 塞进了给前端的 `startMs`；
+   改成相对音频偏移 `segStart/segEnd`（绝对时间只用于时间范围过滤）。回归断言写进 `HybridSearchTest`。
+2. **`search_doc.seg_start/seg_end` 一直是 0**：`IndexJobHandler` 建索引时把 `chunk.idx()` 当成时间传了；
+   改成 `chunk.startMs()/endMs()`。这是"接口字段同名就以为同义"的典型错误，靠界面上看到 `0:00–0:00` 才发现。
+3. **"重建索引"点了没反应**：手动接口复用了 `index:<meetingId>` 幂等键，第一次成功后再点就是命中旧键静默返回；
+   新增 `IndexJobHandler.enqueueFresh`（键带毫秒时间戳）给手动重建用，自动投递仍走幂等键。
+4. **会议详情页标题/时间显示 `Invalid Date`、段数空白**：`GET /api/meetings/{id}` 返回的是 `{meeting, segmentCount}`，
+   前端把整个包装对象当会议用；改为取 `.meeting`，段数用 `segments.length`。
+5. **归档页目录显示绝对路径 `S:\dsh_workplace\...`**：相对化正则只认 `archives` 不认 `archive`，修正后显示 `回声笔记\2026-12`。
+
+另：老库 `audit_log` 缺 `ok`/`error` 列会让第一个查询 500，`AuditConfig.upgradeAuditLog` 启动时幂等补列（已实测生效）。
+
+**验收状态**：`mvn -B -o test` echo-app 156 例（2 跳过：MySQL IT 未连库、评测报告需 -Decho.eval） + echo-web 1 例全绿；
+前端 `vue-tsc --noEmit` 0 错；七页截图均为真实数据（未配 LLM Key，笔记与问答走降级链，界面有明确提示）。

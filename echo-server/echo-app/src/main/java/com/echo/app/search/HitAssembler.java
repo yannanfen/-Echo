@@ -26,7 +26,9 @@ public class HitAssembler {
             SearchDao.Doc doc = hit.doc();
             String title = titles.computeIfAbsent(doc.meetingId(),
                     id -> meetingDao.findById(id).map(Meeting::title).orElse("(未知会议)"));
-            out.add(new SearchHit(doc.chunkId(), doc.meetingId(), title, doc.tsStartMs(), doc.tsEndMs(),
+            // 用相对音频偏移（seg_start/seg_end），前端要显示的是"第几分钟说的"，
+            // 不是绝对时间戳；绝对时间在搜索过滤时用到，不返回给界面。
+            out.add(new SearchHit(doc.chunkId(), doc.meetingId(), title, doc.segStart(), doc.segEnd(),
                     snippet(doc.text(), queryText), doc.text(), hit.score()));
         }
         return out;
