@@ -115,6 +115,23 @@ async function scrollToHighlight() {
   el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
+const archiving = ref(false)
+
+/** 归档：同步写 Markdown 到本地目录，成功后提示路径。 */
+async function archive() {
+  archiving.value = true
+  try {
+    const data = await request<{ path: string }>(`/api/meetings/${encodeURIComponent(meetingId)}/archive`, {
+      method: 'POST'
+    })
+    ElMessage.success(`已归档：${data.path}`)
+  } catch (e: any) {
+    ElMessage.error(e.message ?? '归档失败')
+  } finally {
+    archiving.value = false
+  }
+}
+
 async function copyText() {
   const text = segments.value
     .map((s) => `[${clock(s.startMs)}] ${s.speaker ?? 'S?'} ${s.text}`)
@@ -141,6 +158,7 @@ async function copyText() {
         <span>创建于 {{ new Date(meeting.createdAtMs).toLocaleString() }}</span>
         <el-button size="small" text @click="refresh">刷新</el-button>
         <el-button size="small" type="primary" plain @click="$router.push(`/notes/${meetingId}`)">笔记</el-button>
+        <el-button size="small" plain :loading="archiving" @click="archive">归档</el-button>
         <el-button size="small" text @click="copyText">复制全文</el-button>
       </div>
 

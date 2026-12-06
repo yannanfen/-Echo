@@ -32,6 +32,7 @@ public enum ErrorCode {
     BLOB_READ_FAILED(4002, "文件读取失败"),
     BLOB_NOT_FOUND(4003, "文件不存在"),
     DISK_FULL(4004, "磁盘空间不足"),
+    STORAGE_ERROR(4005, "存储操作失败"),
 
     SEARCH_FAILED(5001, "检索失败"),
     INDEX_FAILED(5002, "索引构建失败"),

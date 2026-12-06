@@ -85,3 +85,56 @@
   - 上一轮 2GB 压测留下的 JVM 还占着 jar，`repackage` 报 "Unable to rename ... .jar.original"——先杀进程再打包。
   - 默认 `data/echo.db` 的相对目录不存在时 SQLite 直接拒绝打开；加 `SqlitePathConfig`，
     并在 `JobConfig.jobDao()` 里显式 `ensureFromUrl`（`@PostConstruct` 晚于 DAO 工厂，光有组件不够）。
+## M3 转写编排（2026-12-06）
+
+- **切段策略**：ffmpeg 解码成 16k 单声道 wav → 20ms 帧 RMS → 噪声底取 10 分位，阈值 `max(底×2.5, 0.006)`；
+  目标 45s、最短 30s、最长 120s、段间重叠 400ms。找不到静音点就在目标长度硬切。
+- **一段 = 一个 Segment**：seq 就是段序号，断点续传只需跳过已存在的 seq。
+  代价是句子级时间戳丢失（段内只有起止），换取"重跑不重复计算"的简单性——真实产品该用词级时间戳。
+- **接缝重述（已知缺陷）**：whisper small 对"从句子中间开始"的切片会自己把上文脑补一遍，
+  400ms 重叠 + 最长公共前后缀只能去掉完全相同的文字，去不掉重述。1 小时冒烟里能看到每段开头重复前段内容。
+  改进方向：worker 返回 `word_timestamps`，Java 按绝对时间裁掉落在重叠区的词。
+- **两处真实 bug**：
+  - 切段把 45–120 秒音频整体当一段（`if (total - cursor <= maxMs) return`），86 秒音频只切出 1 段。
+    改成"剩余 ≤ 最短段长才并段"，并加 104 秒回归用例。
+  - Java `HttpClient` 默认发 `Upgrade: h2c`，uvicorn/h11 不认这个升级头，body 直接丢。
+    裸 socket 抓包确认后强制 HTTP/1.1。
+- **worker**：faster-whisper small + int8 + CPU，模型缓存按名字复用；说话人分离默认用静音轮次（S1/S2…），
+  要真分离设 `ECHO_DIARIZE=pyannote` + `ECHO_HF_TOKEN`。pip 在 `pwsh` 工具里会挂住，必须走 `cmd /c`。
+- **验证**：17s 音频 4 句、86s 音频 3 段端到端；**61 分钟音频 81 段，异步 44 分钟跑完**（CPU small，RTF≈0.7）。
+
+## M4 笔记（2026-12-06）
+
+- **引用校验用 LCS 覆盖率**（0.75 阈值）而不是编辑距离：要点往往只有十几个字、原文是一两百字的段，
+  用原文长度做分母会把正常摘录判成编造；用"要点自身长度"做分母，才符合"这句原文里确实存在"的直觉。
+- **降级链**：模型不可用/JSON 解析失败/引用全被过滤 → 重试一次 → 仍失败就用原文前 600 字做摘要并标记 `degraded`。
+  笔记页顶部一条黄条说明"这是原文摘录，不是摘要"，页面永远不白屏。
+- **长会议 map-reduce**：> 6000 字先按 3 段窗/4 段步长 map，再 reduce；两个阶段复用同一套 prompt 版本号。
+- **verification**：无真实 API Key，因此真实模型路径未跑；引用校验、降级、版本递增、分块由
+  `NoteGeneratorTest`(7) + `NotePipelineSqliteTest`(4，真 SQLite 真 DAO) 覆盖。
+- **环境坑**：Mockito 5 的 inline mock-maker 在沙箱 JVM 里无法 self-attach，`ApplicationContextTest` 全红；
+  改为在 surefire 里 `-javaagent:mockito-core.jar` 预装（根 pom 的 `mockito.agent` 属性）。
+
+<!-- probe -->
+
+## M5 · 归档与回收站（12/06）
+
+### 做了什么
+- 规则匹配 `ArchiveRuleMatcher`：TAG=0 / PROJECT=1 / DURATION=2 / ALL=3，先按 specificity 再按 priority 取最小；没有命中就返回 empty，由调用方决定兜底（目前兜底到 `未归档/{yyyy-MM}`）。
+- 文件名 `FileNamer`：`yyyy-MM-dd_标题_N人`，`safe()` 把 `\ / : * ? " < > |` 与换行替换成 `_`，去掉结尾点/空格（Windows 会静默截断），再按码点截断到 80。标题全是符号时退化成"未命名会议"——这是测试逼出来的：`///???` 清完只剩空串，文件名变成 `2023-11-15______3人`，人类看不懂。
+- 原子写 `AtomicWriter`：先写同目录 `.tmp`，`Files.size` 校验后 `ATOMIC_MOVE`。测试里用"父路径是个文件"制造失败，断言目标不存在、目录里没残留 `.tmp`。
+- 归档 `ArchiveService`：规则 → 目录 → 文件名 → `uniquePath` → 渲染 Markdown → 写盘 → upsert `archive_record`。同一会议重复归档会得到新文件名（不覆盖旧文件），`uniquePath` 会先剥掉已有的 ` (n)` 再加，避免 `x (2) (2)`。
+- 回收站：`softDelete` 把文件移到 `<root>/.recycle/<ts>-<name>` 并写 `recycle_bin`（保留 30 天）；`restore` 搬回原路径，原路径被占时自动换名，绝不覆盖别人的文件。
+- 目录监听 `WatchFolder`（P2）：`WatchService` + 2 秒去抖 + "大小连续两次不变"才导入，启动时先 `scanNow()` 一遍（重启不漏文件）。导入走 `FolderImporter`，复用 M1 的 sha256/BlobStore 语义，同 sha 自动秒传。
+- 接口：`POST /api/meetings/{id}/archive`、`GET /api/archives`、`GET /api/archives/{id}/export`（可 `?download=1`）、`DELETE /api/archives/{id}`、`POST /api/archives/{id}/restore`、`GET /api/recycle-bin`、`GET|POST /api/archive-rules`。
+- 前端 `ArchiveView.vue`：按目录分组、Markdown 预览（自己写的 40 行渲染器，只覆盖归档文件会出现的语法）、回收站恢复、规则编辑。
+
+### 验证
+- 单测：`FileNamerTest` 7、`ArchiveRuleMatcherTest` 5、`ArchiveWriterTest` 4、`RecycleBinTest` 4、`WatchFolderTest` 3，`mvn -B -o test` echo-app 100 例全绿。
+- 压测：`ArchiveBatchTest` 100 场会议归档 **276ms**、100 个不同路径、文件全部落盘（`scripts/bench/archive-100.ps1` 包装它）。
+- 真实接口（jar 起服务）：归档 `meeting-1h` → 生成 `data/archive/回声笔记/2026-12/2026-12-06_meeting-1h_1人.md`；export 返回 `text/markdown` 且含 摘要/原文/时间/说话人；DELETE 后原路径消失、回收站可见；restore 后文件回原路径。
+
+### 踩坑
+- `StandardWatchEventKinds.ENTRY_CLOSE_WRITE` 在 JDK 里不存在（那是 netty/JNA 的说法），编译期就报错，只能监听 CREATE + MODIFY。
+- 归档目录默认 `data/archive`，但 `FileNamer.renderDir` 里我自己写的兜底是 `未归档/{yyyy-MM}`，而 seed 的默认规则是 `回声笔记/{yyyy-MM}`——两处文案不一致，seed 生效时以 seed 为准，兜底只在规则表被清空时出现。
+- `two/tasks/*.md` 在仓库外，DSH 的 pwsh 写入被拒（Access denied），只能用 `edit` 工具改；仓库内文件 pwsh 可以写。

@@ -20,6 +20,13 @@ public class BusinessException extends RuntimeException {
         this.retryable = retryable;
     }
 
+    /** 保留底层异常便于在日志里看到真正原因（对外的 message 仍然只有业务口径）。 */
+    public BusinessException(ErrorCode errorCode, String message, Throwable cause) {
+        super(message, cause);
+        this.errorCode = errorCode;
+        this.retryable = false;
+    }
+
     public ErrorCode errorCode() {
         return errorCode;
     }
