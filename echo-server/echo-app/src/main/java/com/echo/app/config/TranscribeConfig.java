@@ -1,6 +1,5 @@
 package com.echo.app.config;
 
-import com.echo.app.job.JobHandler;
 import com.echo.app.meeting.FixedMeetingQuery;
 import com.echo.app.meeting.JdbcMeetingDao;
 import com.echo.app.meeting.JdbcSegmentDao;
@@ -95,10 +94,11 @@ public class TranscribeConfig {
                 jobQueue, decoder, splitter, asr, diarize, progress, workRoot);
     }
 
-    @Bean
-    public JobHandler transcribeHandler(TranscribeJobHandler handler) {
-        return handler;
-    }
+    // 注意：这里只注册 transcribeJobHandler 一个 JobHandler 类型的 bean。
+    // 早先还多写了一个 `JobHandler transcribeHandler(TranscribeJobHandler handler) { return handler; }`，
+    // 它把已经被审计切面代理过的 handler 再包一层代理：一、同一个 JobHandler 类型的 bean 出现两个，
+    // WorkerLoop 的 EnumMap 被后一个覆盖；二、那次调用把审计切面套了两遍，同一次执行写出两条 JOB.TRANSCRIBE。
+    // 修法就是删掉别名 bean，让代理只包一层。
 
     @Bean
     public MeetingService meetingService(MeetingDao meetingDao, SegmentDao segmentDao,

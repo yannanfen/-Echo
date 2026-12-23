@@ -45,6 +45,21 @@ class CitationValidatorTest {
     }
 
     @Test
+    void keepsPolishedClaimFromGarbledAsrTranscript() {
+        // 真实录音的 ASR 转写（同音错字、口头禅一堆）；要点是模型改成通顺中文后的版本。
+        // 字面覆盖率约 0.54：旧的 0.75 会误杀，导致整篇笔记降级。
+        Segment garbled = new Segment("s-9", "m1", 0, 12000, 26000,
+                "我想我们软件工程专业的系统办的同学应该都有收到了。那么我们从下个礼拜开始,要为期两周的到企业的时序,"
+                        + "是按照这个表格的这样一个时间表来安排的。", "S1", 0.9);
+        String claim = "实训从下周开始，为期两周，软件工程专业系统办同学应已收到时间表，按表格安排到企业。";
+
+        List<NoteItem> kept = CitationValidator.filter(
+                List.of(new NoteItem(claim, new Evidence("s-9", 0, ""))), Map.of("s-9", garbled));
+
+        assertThat(kept).hasSize(1);
+    }
+
+    @Test
     void dropsClaimThatIsNotInSource() {
         List<NoteItem> kept = CitationValidator.filter(
                 List.of(new NoteItem("老板决定下季度裁员三十人", new Evidence("s-1", 0, ""))), index);

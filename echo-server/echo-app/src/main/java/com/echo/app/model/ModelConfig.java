@@ -21,7 +21,7 @@ public class ModelConfig {
     public ProviderRegistry providerRegistry(JdbcTemplate jdbc, org.springframework.core.env.Environment environment,
                                              @Value("${echo.llm.base-url:https://api.deepseek.com}") String cloudBaseUrl,
                                              @Value("${echo.llm.api-key-ref:DEEPSEEK_API_KEY}") String apiKeyRef,
-                                             @Value("${echo.llm.model:deepseek-chat}") String model) {
+        @Value("${echo.llm.model:deepseek-flash}") String model) {
         ProviderRegistry registry = new ProviderRegistry(jdbc, environment);
         registry.seedIfEmpty(cloudBaseUrl, apiKeyRef, model);
         return registry;

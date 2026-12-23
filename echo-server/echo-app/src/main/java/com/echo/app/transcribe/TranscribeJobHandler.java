@@ -46,6 +46,13 @@ public class TranscribeJobHandler implements JobHandler {
 
     private static final String PLACEHOLDER = "[无法识别]";
     private static final String SILENT_PLACEHOLDER = "[静音或无法识别]";
+    /**
+     * seq 的编码方式：seq = 跨度序号 * 1000 + 跨度内句子序号。
+     * 以前一个跨度只写一条（seq = 跨度序号），句子太长（45 秒一坨）没法读；
+     * 现在 worker 会把词级结果重切成 10–30 秒的句级段，逐句落库。
+     * 1000 保证同一跨度内最多 1000 句，且"跨度内完成没完成"一眼能从 seq/1000 看出来。
+     */
+    static final int SEQ_SPAN_BASE = 1000;
 
     private final MediaAssetDao assetDao;
     private final MeetingDao meetingDao;
@@ -109,17 +116,20 @@ public class TranscribeJobHandler implements JobHandler {
             progress.update(meeting.id(), "transcribing", 0, spans.size());
 
             List<SpeakerTurn> turns = safeDiarize(wav, meeting.id());
-            java.util.Set<Integer> doneSeqs = new java.util.HashSet<>();
+            // 断点续传：已落库的跨度（seq >= SEQ_SPAN_BASE，说明是新格式）直接跳过。
+            // 老的"一个跨度一条"的数据 seq 都 < 1000，不会被误当成已完成。
+            java.util.Map<Integer, String> doneSpans = new java.util.HashMap<>();
             for (Segment existing : segmentDao.listByMeeting(meeting.id())) {
-                doneSeqs.add(existing.seq());
+                if (existing.seq() >= SEQ_SPAN_BASE) {
+                    doneSpans.merge(existing.seq() / SEQ_SPAN_BASE, existing.text(), String::concat);
+                }
             }
             int done = 0;
             String prevText = null;
-            boolean skipped = false;
             for (int i = 0; i < spans.size(); i++) {
                 SegmentSplitter.Span span = spans.get(i);
-                if (doneSeqs.contains(i)) {
-                    skipped = true;
+                if (doneSpans.containsKey(i)) {
+                    prevText = doneSpans.get(i);
                     done++;
                     progress.update(meeting.id(), "transcribing", done, spans.size());
                     continue;
@@ -135,18 +145,22 @@ public class TranscribeJobHandler implements JobHandler {
                 } catch (RuntimeException e) {
                     texts = List.of(new AsrText(0, span.endMs() - span.startMs(), PLACEHOLDER));
                 }
-                String text = joinLocal(texts);
-                long prevEndMs = i > 0 ? spans.get(i - 1).endMs() : 0L;
-                text = dropRepeatedHead(prevText, prevEndMs, span.startMs(), texts, text);
-                text = trimSeamOverlap(prevText, text);
-                String speaker = SpeakerAssigner.assign(span.startMs(), span.endMs(), turns);
-                Segment segment = new Segment(idGen.nextId(), meeting.id(), i, span.startMs(),
-                        span.endMs(), text, speaker, texts.size() > 0 ? 0.9 : 0.1);
-                segmentDao.insertIfAbsent(segment);
-                if (speaker != null) {
-                    speakerDao.ensure(idGen.nextId(), meeting.id(), speaker);
+                // 上一跨度的绝对结束时间：它之前的词都算"上一段已经说过的"，交给 toSentences 裁掉
+                long prevEndAbs = i > 0 ? spans.get(i - 1).endMs() : 0L;
+                List<Sentence> sentences = toSentences(texts, span, prevText, prevEndAbs);
+                StringBuilder spanText = new StringBuilder();
+                for (int j = 0; j < sentences.size(); j++) {
+                    Sentence s = sentences.get(j);
+                    String speaker = SpeakerAssigner.assign(s.startMs(), s.endMs(), turns);
+                    Segment segment = new Segment(idGen.nextId(), meeting.id(),
+                            i * SEQ_SPAN_BASE + j, s.startMs(), s.endMs(), s.text(), speaker, s.confidence());
+                    segmentDao.insertIfAbsent(segment);
+                    if (speaker != null) {
+                        speakerDao.ensure(idGen.nextId(), meeting.id(), speaker);
+                    }
+                    spanText.append(s.text());
                 }
-                prevText = text;
+                prevText = spanText.length() == 0 ? null : spanText.toString();
                 done++;
                 progress.update(meeting.id(), "transcribing", done, spans.size());
             }
@@ -187,6 +201,95 @@ public class TranscribeJobHandler implements JobHandler {
             progress.update(meetingId, "diarize-degraded", 0, 0);
             return List.of();
         }
+    }
+
+    /** 一条句级转写结果：时间已换成相对整场音频的绝对毫秒。 */
+    private record Sentence(long startMs, long endMs, String text, double confidence) {
+    }
+
+    /**
+     * 把 worker 返回的句级结果（时间相对于当前 45 秒跨度）换算成绝对时间，
+     * 并做接缝去重：
+     *  - 词级时间戳落在上一跨度结束时间之前的词，整词丢掉（相邻跨度有 400ms 重叠）；
+     *  - 文本层再用 OverlapMerger 兜一次底（换了标点/错字的重复）。
+     * 整句都被判为重复时直接不要；没有词级时间戳的老 worker 也能用（整句比较）。
+     */
+    private static List<Sentence> toSentences(List<AsrText> texts, SegmentSplitter.Span span,
+                                              String prevText, long prevEndAbs) {
+        List<Sentence> out = new ArrayList<>();
+        boolean firstKept = true;
+        for (AsrText t : texts) {
+            long absStart = span.startMs() + t.startMs();
+            long absEnd = span.startMs() + t.endMs();
+            String text = t.text().strip();
+            if (text.isEmpty()) {
+                continue;
+            }
+            if (!t.words().isEmpty() && prevEndAbs > 0) {
+                List<String> kept = new ArrayList<>();
+                long newStart = Long.MAX_VALUE;
+                long newEnd = -1;
+                for (AsrWord w : t.words()) {
+                    long we = span.startMs() + w.endMs();
+                    if (we <= prevEndAbs) {
+                        continue;
+                    }
+                    if (kept.isEmpty()) {
+                        newStart = span.startMs() + w.startMs();
+                    }
+                    newEnd = Math.max(newEnd, we);
+                    kept.add(w.text().strip());
+                }
+                if (kept.isEmpty()) {
+                    continue;
+                }
+                text = joinWords(kept).strip();
+                absStart = newStart;
+                absEnd = newEnd;
+            } else if (prevEndAbs > 0 && absEnd <= prevEndAbs) {
+                continue;
+            }
+            if (firstKept && prevText != null && !prevText.isBlank()) {
+                String trimmed = trimSeamOverlap(prevText, text);
+                if (trimmed.length() != text.length()) {
+                    text = trimmed;
+                    if (text.isEmpty()) {
+                        continue;
+                    }
+                }
+            }
+            if (text.isEmpty()) {
+                continue;
+            }
+            firstKept = false;
+            if (absEnd <= absStart) {
+                absEnd = Math.min(span.endMs(), absStart + 1);
+            }
+            double confidence = text.contains(PLACEHOLDER) ? 0.1 : 0.9;
+            out.add(new Sentence(absStart, absEnd, text, confidence));
+        }
+        return out;
+    }
+
+    /** 拼词：中文直接粘，英文单词之间补空格。 */
+    private static String joinWords(List<String> words) {
+        StringBuilder sb = new StringBuilder();
+        for (String w : words) {
+            if (w.isEmpty()) {
+                continue;
+            }
+            char prev = sb.length() == 0 ? ' ' : sb.charAt(sb.length() - 1);
+            char next = w.charAt(0);
+            if (isAsciiWordChar(prev) && isAsciiWordChar(next)) {
+                sb.append(' ');
+            }
+            sb.append(w);
+        }
+        return sb.toString();
+    }
+
+    private static boolean isAsciiWordChar(char c) {
+        return c < 128 && (Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '\'');
     }
 
     private static String joinLocal(List<AsrText> texts) {

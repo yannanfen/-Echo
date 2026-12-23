@@ -11,6 +11,12 @@ data/
 *.db-journal
 *.db-wal
 *.db-shm
+# 本地真实录音样本：只留在机器上，不进仓库（54MB，音频涉及隐私）
+*.m4a
+*.mp3
+*.wav
+*.flac
+*.ogg
 recordings/
 uploads/
 archives/

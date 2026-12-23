@@ -12,7 +12,7 @@ import java.util.Locale;
  */
 public final class NotePrompts {
 
-    public static final String VERSION = "v1-2026-12";
+    public static final String VERSION = "v2-2026-12";
 
     private static final String RULES = """
             你是一名严谨的会议秘书。你只能依据给定的会议转写写笔记，不允许补充转写里没有的信息。
@@ -27,6 +27,8 @@ public final class NotePrompts {
             1. keyPoints 3–6 条，todos 可以为空数组；每条都必须给出 segmentId。
             2. segmentId 只能取转写里出现过的 [s-xxx] 值，写错整条会被丢弃。
             3. 摘要和要点用中文，保留数字、人名、日期这些事实，不要写"大家讨论了……"这种空话。
+            4. keyPoints 和 todos 的 text 要尽量沿用原文措辞：可以删口头禅、合并重复、改标点、
+               改正明显的同音错别字，但不要扩写、不要换成另一套说法，方便回原文核对出处。
             """;
 
     private NotePrompts() {

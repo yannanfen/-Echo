@@ -88,7 +88,7 @@ class NoteGeneratorTest {
 
     @Test
     void longTranscriptGoesThroughMapReduce() {
-        String[] longTexts = new String[200];
+        String[] longTexts = new String[800];
         for (int i = 0; i < longTexts.length; i++) {
             longTexts[i] = "第" + i + "项，讨论接口设计与上线节奏，要保证数据一致性和可回滚。";
         }

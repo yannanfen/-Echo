@@ -9,6 +9,7 @@ import com.echo.port.model.JobType;
 import com.echo.port.model.Meeting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,6 +44,7 @@ public class IndexJobHandler implements com.echo.app.job.JobHandler {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void handle(Job job) throws Exception {
         String meetingId = payloadMeetingId(job.payload());
         Meeting meeting = meetingDao.findById(meetingId)

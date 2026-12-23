@@ -49,7 +49,8 @@ Vue 3 前端 ──HTTP/SSE──> Spring Boot（M1 上传 / M2 任务 / M3 转�
 |---|---|---|---|
 | 检索 Top-5 命中率 | ≥ 85% | **96%**（50 查询 / 600 切片，MRR 0.960） | `scripts\bench\search-eval.ps1` |
 | 检索 P95 延迟 | ≤ 300ms | **213ms**（10 万切片、169 万倒排项） | 同上 |
-| 1 小时音频出段落 | ≤ 8 min | **110 秒**（RTX 4060 / float16 / small，81 段；CPU int8 同一文件 44 分钟，约 24× 差距） | `scripts\smoke\m3_transcribe.ps1` |
+| 1 小时音频出段落 | ≤ 8 min | **110 秒**（RTX 4060 / float16 / small，61 分钟合成音频 81 段；CPU int8 同一文件 44 分钟，约 24× 差距）；换 medium 后真实 57.8 分钟课堂录音 **319 秒（约 10.9×）**，164 段 | `scripts\smoke\m3_transcribe.ps1`、`docs/dev-log.md` |
+| 真实录音笔记（deepseek-flash） | 不降级、可追溯 | **10096 in / 656 out tokens，3.4 秒，¥0.0254**；4 条要点 + 6 条待办，全部带原文证据 | `docs/dev-log.md`「2026-12-23 真实录音复盘」 |
 | 上传 2GB 内存占用 | 不 OOM | **44MB / 300MB 堆上限**，29 秒 | `scripts\bench\upload-big.ps1` |
 | 100 场批量归档 | 不卡 | **276ms** | `scripts\bench\archive-100.ps1` |
 | 审计写入 1 万条 | 不阻塞业务 | 入队 **8.24ms**，落库 5,074 条/秒，0 丢弃 | `scripts\bench\audit-stress.ps1` |
@@ -71,6 +72,8 @@ echo/
 - ✅ 上传→转写→笔记→归档→检索→问答→审计全链路（真实 Whisper 模型、真实 SQLite、真实浏览器）
 - ✅ 断点续传、秒传、并发分片、2GB 大文件、崩溃后任务自动回收
 - ✅ 双库（SQLite / MySQL 3307）跑同一套任务队列与建表脚本
-- ⚠️ 真实 API Key 下的 token 记账没跑过（本机无 Key，成本全 0）
+- ✅ 真实 DeepSeek API（deepseek-flash）生成笔记并记账：token / 费用 / 延迟落审计表；未配 Key 时降级成原文摘录，不丢数据
+- ✅ 真实课堂录音（57.8 分钟 m4a）全链路：164 个语义段 → 笔记 → 归档 → 检索 → 审计；SQLite 开 WAL 后并发轮询无 "database is locked"
 - ⚠️ pyannote 说话人分离未实测（默认用静音分段的保守实现）
-- ⚠️ 没有标注集，WER 与待办 F1 只有定性观察
+- ⚠️ 没有标注集，WER 与待办 F1 只有定性观察；真实录音仍有同音错字/个别漏字
+- ⚠️ 1 小时合成音频的 110 秒是 small 模型的数；medium 在真实连续讲话上是 ~10.9× 实时，不是 26×

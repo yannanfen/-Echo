@@ -82,6 +82,12 @@ public class OpenAiLlmPort implements LlmPort {
         if (request.json()) {
             root.putObject("response_format").put("type", "json_object");
         }
+        // DeepSeek 的 deepseek-flash 默认带思考链，思考 token 也计入 max_tokens：
+        // 实测 1024 上限会被思考吃光，content 变成空串/半截 JSON，笔记任务直接降级。
+        // 会议纪要、要点抽取这类任务不需要长思考，显式关掉（返回 reasoning_tokens=0）。
+        if (baseUrl.contains("deepseek")) {
+            root.putObject("thinking").put("type", "disabled");
+        }
         return root.toString();
     }
 

@@ -18,6 +18,52 @@ import time
 from typing import List, Optional, Tuple
 
 from echo_worker.asr.cuda_bootstrap import ensure_cuda_dlls, find_missing
+from echo_worker.asr.sentence_split import split_sentences
+
+# 初始提示词默认留空。whisper 会把 initial_prompt 当成"上一段已经说过的话"，遇到安静或
+# 嘈杂的片段就原样照抄出来：实测 medium + 指令式 prompt 时，57 分钟的课里有 7 段出现了
+# "请使用简体中文，并加上标点符号。""并加上标点符号。"这类根本没人说过的句子。
+# 实测 medium 不带 prompt 也会自带标点、也输出简体（繁体会被 normalize_output 转简），
+# 所以默认不再给 prompt。确实想用（比如给专有名词）可以设 ECHO_ASR_PROMPT，
+# 但词表一样会被照抄，见 _strip_echo 的兜底。
+DEFAULT_PROMPT = ""
+DEFAULT_MODEL = "medium"
+
+# whisper 在安静段/复读时的两类幻觉：照抄提示词、把同一个词复读很多遍。
+_ECHO_FRAGMENTS = (
+    "以下是普通话会议录音",
+    "请使用简体中文",
+    "并加上标点符号",
+    "加上标点符号",
+)
+_re_mark = None
+
+
+def _strip_echo(text: str) -> str:
+    """去掉照抄提示词或整句复读的幻觉片段；返回空串表示整段丢弃。
+
+    按句切开只丢幻觉句，保留同一段里真实说出来的部分；正常内容原样返回。
+    """
+    global _re_mark
+    if not text:
+        return text
+    if any(f in text for f in _ECHO_FRAGMENTS):
+        if _re_mark is None:
+            import re
+
+            _re_mark = re.compile(r"(?<=[。！？!?])")
+        parts = _re_mark.split(text)
+        text = "".join(p for p in parts if p and not any(f in p for f in _ECHO_FRAGMENTS)).strip()
+        if not text:
+            return ""
+    # 复读机：去掉标点空白后是同一个 1–6 字短词的重复（"订阅订阅订阅订阅"）
+    bare = "".join(ch for ch in text if "\u4e00" <= ch <= "\u9fff" or ch.isalnum())
+    if len(bare) >= 4:
+        for k in range(1, min(6, len(bare) // 4) + 1):
+            unit = bare[:k]
+            if unit * (len(bare) // k) == bare and len(bare) // k >= 4:
+                return ""
+    return text
 
 _lock = threading.Lock()
 _models: dict = {}
@@ -119,11 +165,14 @@ def transcribe(path: str, model_name: str, language: Optional[str] = "zh") -> Tu
 
     kwargs = dict(
         language=language,
-        beam_size=int(os.environ.get("ECHO_ASR_BEAM", "1")),
+        beam_size=int(os.environ.get("ECHO_ASR_BEAM", "5")),
         vad_filter=vad,
         condition_on_previous_text=False,
         word_timestamps=want_words,
     )
+    prompt = os.environ.get("ECHO_ASR_PROMPT", DEFAULT_PROMPT)
+    if prompt:
+        kwargs["initial_prompt"] = prompt
     if vad:
         kwargs["vad_parameters"] = dict(min_silence_duration_ms=300)
 
@@ -146,6 +195,11 @@ def transcribe(path: str, model_name: str, language: Optional[str] = "zh") -> Tu
     duration = float(getattr(info, "duration", 0.0) or 0.0)
     lang = getattr(info, "language", language or "zh")
     out = normalize_output(out, lang)
+    # 句级重切：whisper 的原始段只当中间结果，真正对外的是 10–30 秒一句话的段落
+    if _env_flag("ECHO_ASR_SENTENCE_SPLIT", True):
+        raw_count = len(out)
+        out = split_sentences(out)
+        print(f"[asr] 句级重切：{raw_count} 段 whisper → {len(out)} 个语义段", flush=True)
     real = time.time() - started
     print(
         f"[asr] {path} -> {len(out)} segs, {duration:.1f}s, {real:.1f}s wall"
@@ -158,7 +212,7 @@ def transcribe(path: str, model_name: str, language: Optional[str] = "zh") -> Tu
 def _collect(segments, want_words: bool) -> List[dict]:
     out: List[dict] = []
     for seg in segments:
-        text = (seg.text or "").strip()
+        text = _strip_echo((seg.text or "").strip())
         if not text:
             continue
         item = {

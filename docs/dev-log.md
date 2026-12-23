@@ -270,3 +270,42 @@
 `scripts/smoke/m3_transcribe.ps1` 只等 `TRANSCRIBED`，而转写结束后 `SUMMARIZE` 会把状态推进到 `DONE`，于是脚本一直轮询到超时（1 小时用例因此上报 1543 秒，而任务实际 110 秒就完了）。改成 `TRANSCRIBED`/`DONE` 都算成功。
 
 **验收**：`mvn -B -o test` echo-app 159 例（新增 3 例）全绿；1 小时音频端到端 141.9 秒、81 段、状态 DONE；`/health` 返回 `cuda/float16`；简体输出无繁体残留。
+
+---
+
+## 2026-12-23 真实录音复盘：把"能跑"修成"能用"
+
+合成音频 + 假模型只能证明链路通。这一轮拿一段 **57.8 分钟的真实课堂录音**（`20261222_183536.m4a`，56.5MB，sha256 `d65183fa65d07512…`）和**真实的 DeepSeek API Key** 从头跑完整条链路，暴露出来的问题几乎都是"看起来能跑"的细节。
+
+### 1. 笔记一直是降级结果：三个问题叠在一起
+
+- **deepseek-flash 是推理模型**：默认会把 token 先花在思考上（实测 completion 226 token 里 220 是 reasoning），`max_tokens` 1024/2048 被思考耗尽，正文 JSON 被截断，解析失败 → 降级成原文摘录。`OpenAiLlmPort` 对 api.deepseek.com 的请求加 `"thinking": {"type": "disabled"}`；种子模型改为 `deepseek-flash`。
+- **引用校验阈值太严**：真实 ASR 有同音错字，模型顺手改写后的句子与原文的字符覆盖率常掉到 0.4–0.6，0.75 的阈值把所有要点都否决。`CitationValidator.MIN_COVERAGE` 改为 0.45，并补了一例"ASR 原文有错字但要点应保留"的测试。
+- **提示词 v2**（`NotePrompts.VERSION = v2-2026-12`）：新增第 4 条「要点尽量沿用原文措辞，只修明显同音错别字，不扩写」。
+- **长录音改为单次调用**：`NoteGenerator.SINGLE_CALL_CHARS` 6000 → 20000。1 小时会议约 1.2 万字，一次调用比 map-reduce 准（map 小结再写待办，引用经常对不上）；同时修掉重试 prompt 被截断的问题——旧代码重试时只给前 6000 字，会悄悄只总结前 22 分钟。
+- **重新生成入口**：`POST /api/meetings/{id}/note/regenerate`（重新入队 SUMMARIZE）+ 笔记页「重新生成」按钮；模型恢复后不用重新转写也能覆盖旧笔记。
+
+### 2. ASR：先换 medium 提准确度，再发现 prompt 回声
+
+- 默认模型 small → **medium**，beam_size=5；新增 `echo_worker/asr/sentence_split.py`：把 whisper 的碎段按标点和停顿重切成 **10–30 秒的语义段**，逐句落库。`TranscribeJobHandler` 的 seq 改为 `跨度序号 * 1000 + 跨度内句号`，断点续传按跨度粒度识别（老数据 seq < 1000 不会误判成已完成）。worker 单测 6 例（4 例切句 + 2 例导入冒烟）全绿。
+- **quiet 段照抄 prompt**：whisper 会把 `initial_prompt` 当成"上一段已经说过的话"，在安静/嘈杂处原样输出。带指令式 prompt 时，184 段里有 **7 段**是"请使用简体中文，并加上标点符号。""并加上标点符号。""订阅,订阅,订阅,订阅。"这类没人说过的幻觉。修法：`DEFAULT_PROMPT = ""`（实测不带 prompt 也自带标点、也输出简体），只保留 `ECHO_ASR_PROMPT` 覆盖口子；`_strip_echo` 兜底——按句剥掉 prompt 回声（保留同段真实内容）、丢弃整句复读。
+- 还有一个小坑：第一版只在"文件缺失"时才调用 `ensure_cuda_dlls()`，文件在但没注册进进程，加载时抛 `Library cublas64_12.dll is not found or cannot be loaded`，被误判为"没有 GPU"静默降级 CPU。改成只要 `get_cuda_device_count() > 0` 就先注册；GPU 失败时打印原因再降级。
+
+### 3. 并发与审计
+
+- **SQLITE_BUSY**：SQLite 默认 DELETE 日志模式读写互斥，转写写库时前端轮询会撞上 "database is locked"。新增 `SqliteWalConfig`：启动时对 SQLite 执行 `PRAGMA journal_mode=WAL` + `synchronous=NORMAL`（MySQL 数据源自动跳过）。
+- **审计每次转写记两条**：`TranscribeConfig` 里同时注册了 `transcribeJobHandler` 和别名 `transcribeHandler` 两个 `JobHandler` Bean，审计切面给同一个 handler 套了两层。删掉别名 Bean 后每次转写只有一条 `JOB.TRANSCRIBE`。
+- **INDEX 耗时**：`IndexJobHandler.handle` 加 `@Transactional`，把整场会议的分词/倒排/向量写入合成一个事务。实测 184 段：原 1000+ ms → **163 ms**。
+- **检索相关度显示**：RRF 融合分是 1/61 这种量级，界面显示 0.02 像坏了。`HybridSearcher` 对外归一化为相对分（第一名 = 1.00），排序仍按原始融合分；顺手修了"向量路命中的切片关键词路没命中时被丢掉（只有整体为空才补回）"的问题。
+
+### 最终一次真实录音端到端（全新数据库，默认配置）
+
+| 环节 | 结果 |
+|---|---|
+| 上传 | 56.5MB m4a，11 片，秒传/续传走通 |
+| 转写（medium / GPU cuda float16） | **318.6 秒**，164 个语义段（平均 19.1 秒/段，3.5–31.0 秒），**0 段 prompt 回声**（上一版 7 段） |
+| 笔记（deepseek-flash，prompt v2-2026-12） | 单次调用 **10096 in / 656 out tokens，3.4 秒，¥0.0254**；degraded=false，4 条要点 + 6 条待办，全部带可回跳的原文证据 |
+| INDEX | 163 ms |
+| 审计 | 4 条：JOB.TRANSCRIBE ×1、LLM ×1、JOB.SUMMARIZE ×1、JOB.INDEX ×1，全部成功；`journal_mode=wal` |
+
+**老实说**：真实课堂录音的转写仍有同音错字和个别漏字（没有标注集，WER 仍未测），但已经是一份能读、能检索、能生成可追溯笔记的稿子；CPU 模式仍然可用，只是慢约 10 倍以上。`mvn -B -o test` echo-app 160 例 + echo-web 1 例全绿；`pytest` worker 6 例全绿。

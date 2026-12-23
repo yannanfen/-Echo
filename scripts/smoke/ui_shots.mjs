@@ -61,6 +61,9 @@ async function api(path) {
 
 await send('Page.enable')
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
+// 先落到应用同源页面，后面页面内的 fetch('/api/...') 才有正确的 origin
+await goto('upload')
+const query = process.argv[4] ?? '上传'
 
 const meetings = await api('meetings?limit=5')
 const meetingId = meetings?.data?.[0]?.meeting?.id
@@ -78,7 +81,7 @@ await shot('03-note')
 await goto('search')
 await evaluate(`(() => {
   const input = document.querySelector('input[type=text], .search-input input, input')
-  if (input) { input.value = '上传'; input.dispatchEvent(new Event('input', { bubbles: true })) }
+  if (input) { input.value = ${JSON.stringify(query)}; input.dispatchEvent(new Event('input', { bubbles: true })) }
   return true
 })()`)
 await sleep(600)

@@ -14,9 +14,9 @@ import uvicorn
 def _warmup() -> None:
     import time
 
-    from echo_worker.asr.whisper_engine import _load, device_info
+    from echo_worker.asr.whisper_engine import DEFAULT_MODEL, _load, device_info
 
-    model = os.environ.get("ECHO_ASR_MODEL", "small")
+    model = os.environ.get("ECHO_ASR_MODEL", DEFAULT_MODEL)
     started = time.time()
     try:
         _load(model)

@@ -42,6 +42,7 @@ const note = ref<Note | null>(null)
 const summaryDraft = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const regenerating = ref(false)
 const error = ref('')
 
 const dirty = computed(() => note.value !== null && summaryDraft.value !== note.value.summary)
@@ -89,6 +90,33 @@ async function save() {
   }
 }
 
+// 模型恢复后不用重新上传/转写：排一个 SUMMARIZE 任务，然后轮询笔记，直到不再是降级内容
+async function regenerate() {
+  regenerating.value = true
+  try {
+    await request<{ jobId: string }>(`/api/meetings/${meetingId}/note/regenerate`, { method: 'POST' })
+    ElMessage.success('已提交重新生成，稍候自动刷新')
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 3000))
+      try {
+        const fresh = await request<Note>(`/api/meetings/${meetingId}/note`)
+        if (!fresh.degraded) {
+          note.value = fresh
+          summaryDraft.value = fresh.summary
+          ElMessage.success('笔记已重新生成')
+          break
+        }
+      } catch {
+        // 任务还在跑时继续等
+      }
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    regenerating.value = false
+  }
+}
+
 function jump(segmentId: string) {
   if (!segmentId) {
     ElMessage.warning('这条没有关联原文')
@@ -104,6 +132,7 @@ onMounted(load)
   <section class="page">
     <el-page-header :content="'会议笔记'" @back="$router.push(`/meetings/${meetingId}`)">
       <template #extra>
+        <el-button size="small" text :loading="regenerating" @click="regenerate">重新生成</el-button>
         <el-button size="small" text @click="load">重新读取</el-button>
         <el-button size="small" type="primary" :loading="saving" :disabled="!note" @click="save">保存</el-button>
       </template>

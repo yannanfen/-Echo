@@ -26,8 +26,13 @@ import java.util.Map;
  */
 public class NoteGenerator {
 
-    /** 超过这么多字符就走 map-reduce，避免超出上下文。 */
-    static final int SINGLE_CALL_CHARS = 6000;
+    /**
+     * 超过这么多字符才走 map-reduce，避免超出上下文。
+     * 实测一小时会议（~1.7 万字）单次调用足够（deepseek-flash 128k 上下文）；
+     * 而 map-reduce 的中间要点是模型二次改写，出处 id 容易对不上原文，引用校验会整篇打回。
+     * 所以常规时长的会议直接单次调用，既更准也更快。
+     */
+    static final int SINGLE_CALL_CHARS = 20000;
     /** map 阶段每块的字数。 */
     static final int PART_CHARS = 2500;
     /** 解析/校验失败后的重试次数（不含首次）。 */
@@ -74,7 +79,10 @@ public class NoteGenerator {
                     break;
                 }
             } catch (RuntimeException e) {
-                // 解析失败继续重试；最后一次失败后统一降级
+                // 解析失败继续重试；最后一次失败后统一降级。
+                // 原因写进日志，不然线上只看到"降级"两个字，完全无从排查。
+                System.getLogger("echo.note").log(System.Logger.Level.WARNING,
+                        "笔记生成第 " + attempt + " 次失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }
 
@@ -104,10 +112,9 @@ public class NoteGenerator {
     }
 
     private String retryPrompt(TranscriptView view) {
+        // 重试时不再截断转写：以前的 substring(0, 6000) 会把一小时会议的后 3/4 静默丢掉，
+        // 生成一份"看起来正常、其实只总结了前 20 分钟"的笔记——比降级更危险。
         String block = NotePrompts.render(view);
-        if (block.length() > SINGLE_CALL_CHARS) {
-            block = block.substring(0, SINGLE_CALL_CHARS);
-        }
         return NotePrompts.single(block)
                 + "\n注意：上一次输出无法解析或没有任何 segmentId 命中原文。请只输出 JSON，segmentId 必须逐字照抄 [s-xxx]。";
     }

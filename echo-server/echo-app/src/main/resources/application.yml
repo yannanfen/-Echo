@@ -55,7 +55,8 @@ echo:
     segment-min-ms: 30000
     segment-max-ms: 120000
     overlap-ms: 400
-    model: small
+    # medium：small 在真实课堂录音上错字太多（"灰度发布"→"恢度发布"），medium 明显更准
+    model: medium
 
 logging:
   level:

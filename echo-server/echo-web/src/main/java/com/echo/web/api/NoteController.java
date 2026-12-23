@@ -2,12 +2,16 @@ package com.echo.web.api;
 
 import com.echo.app.note.NoteService;
 import com.echo.common.ApiResponse;
+import com.echo.port.JobQueue;
 import com.echo.port.model.ActionItem;
 import com.echo.port.model.Evidence;
+import com.echo.port.model.JobSpec;
+import com.echo.port.model.JobType;
 import com.echo.port.model.Note;
 import com.echo.port.model.NoteItem;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/meetings")
@@ -31,14 +36,28 @@ public class NoteController {
     }
 
     private final NoteService service;
+    private final JobQueue queue;
 
-    public NoteController(NoteService service) {
+    public NoteController(NoteService service, JobQueue queue) {
         this.service = service;
+        this.queue = queue;
     }
 
     @GetMapping("/{id}/note")
     public ApiResponse<Note> get(@PathVariable String id) {
         return ApiResponse.ok(service.get(id));
+    }
+
+    /**
+     * 手动重新生成笔记：模型恢复后不必重新上传/转写，排一个带时间戳幂等键的 SUMMARIZE 任务即可。
+     * （自动投递用的是不带时间戳的 summarize:{meetingId}，手动触发必须绕过它。）
+     */
+    @PostMapping("/{id}/note/regenerate")
+    public ApiResponse<Map<String, String>> regenerate(@PathVariable String id) {
+        String jobId = queue.enqueue(JobSpec.idempotent(JobType.SUMMARIZE,
+                "{\"meetingId\":\"" + id + "\"}",
+                "summarize:" + id + ":" + System.currentTimeMillis()));
+        return ApiResponse.ok(Map.of("jobId", jobId, "meetingId", id));
     }
 
     @PutMapping("/{id}/note")

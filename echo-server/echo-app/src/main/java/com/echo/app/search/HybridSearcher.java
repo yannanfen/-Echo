@@ -57,21 +57,40 @@ public class HybridSearcher {
                 : List.of();
         Map<String, Double> fused = rrf(keyword, vector);
 
+        Map<String, SearchDao.Hit> vectorById = new HashMap<>();
+        for (SearchDao.Hit v : vector) {
+            vectorById.put(v.doc().chunkId(), v);
+        }
         List<SearchDao.Hit> merged = new ArrayList<>();
         for (Map.Entry<String, Double> e : fused.entrySet()) {
             SearchDao.Hit hit = keyword.get(e.getKey());
+            if (hit == null) {
+                // 关键词路没覆盖到的向量命中也要能出来
+                hit = vectorById.get(e.getKey());
+            }
             if (hit != null) {
                 merged.add(new SearchDao.Hit(hit.doc(), e.getValue()));
             }
         }
-        // 关键词路没覆盖到的向量命中也要能出来
-        if (merged.isEmpty()) {
-            merged.addAll(vector);
-        }
         List<SearchDao.Hit> ranked = reranker.rerank(merged, query.text(),
                 query.fromMs(), query.toMs());
         List<SearchHit> hits = assembler.assemble(ranked, query.text());
-        return hits.size() > limit ? hits.subList(0, limit) : hits;
+        List<SearchHit> top = hits.size() > limit ? new ArrayList<>(hits.subList(0, limit)) : new ArrayList<>(hits);
+        // 对外只给 0–1 的相对相关度（第一名 = 1.00）：RRF 原始分是 1/61 这种量级，
+        // 直接展示 0.02 会让人以为检索坏了；排序仍然完全按原始融合分。
+        double max = 0;
+        for (SearchHit h : top) {
+            max = Math.max(max, h.score());
+        }
+        if (max > 0) {
+            List<SearchHit> normalized = new ArrayList<>(top.size());
+            for (SearchHit h : top) {
+                normalized.add(new SearchHit(h.chunkId(), h.meetingId(), h.meetingTitle(), h.startMs(),
+                        h.endMs(), h.snippet(), h.text(), h.score() / max));
+            }
+            return normalized;
+        }
+        return top;
     }
 
     /** 只走关键词的基线（评测里用来对比混合检索的提升）。 */

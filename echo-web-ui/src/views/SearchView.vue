@@ -179,7 +179,7 @@ function jumpCitation(n: number) {
           {{ hit.meetingTitle }}
         </el-link>
         <span class="hit-time">{{ clock(hit.startMs / 1000) }} – {{ clock(hit.endMs / 1000) }}</span>
-        <span class="hit-score">相关度 {{ hit.score.toFixed(2) }}</span>
+        <span class="hit-score">相关度 {{ Math.round(hit.score * 100) }}%</span>
       </div>
       <p class="snippet">{{ hit.snippet }}</p>
     </el-card>
